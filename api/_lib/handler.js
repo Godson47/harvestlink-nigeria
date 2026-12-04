@@ -94,7 +94,8 @@ module.exports=async function handler(req,res,path){
    if(!user||!checkPassword(String(b.password||""),user.passwordHash))return send(res,401,{error:"Invalid email or password."});
    if(user.status==="suspended"||user.status==="rejected")return send(res,403,{error:"This account is restricted. Contact HarvestLink support."});
    setCookie(res,userCookie,token({id:String(user._id),email,role:user.role}));
-   return send(res,200,{ok:true,user:out(user),message:user.role==="farmer"&&user.kycStatus!=="approved"?"Signed in. Your farmer profile is awaiting KYC approval.":"Signed in successfully."});
+   const safeUser=out(user);delete safeUser.idDocumentData;delete safeUser.idDocumentUrl;delete safeUser.idNumber;
+   return send(res,200,{ok:true,user:safeUser,message:user.role==="farmer"&&user.kycStatus!=="approved"?"Signed in. Your farmer profile is awaiting KYC approval.":"Signed in successfully."});
   }
   if(path==="auth/session"&&method==="GET"){
    const s=readCookie(req,userCookie);if(!s)return send(res,401,{authenticated:false});
