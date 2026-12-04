@@ -149,7 +149,7 @@ module.exports=async function handler(req,res,path){
   if(id&&method==="PATCH"){
    const b=req.body||{};let allowed=entity==="listings"?["name","category","description","priceNgn","unit","quantity","location","imageUrl","status","sellerName","harvestDate"]:entity==="users"?["status","role","name","phone","kycStatus","isVerified","adminNotes","farmName","location","crops"]:entity==="orders"?["status","paymentStatus","adminNotes"]:entity==="filters"?["name","label","type","options","subFilters","active","order"]:entity==="categories"?["name","description","active","order"]:entity==="subscriptions"?["status","expiresAt","adminNotes"]:["status","adminNotes"];
    const update={};for(const k of allowed)if(Object.prototype.hasOwnProperty.call(b,k))update[k]=b[k];
-   if(entity==="requests"&&Object.prototype.hasOwnProperty.call(update,"status")&&!["open","in_progress","closed","cancelled"].includes(update.status))return send(res,400,{error:"Invalid buyer request status."});
+   if(entity==="requests"&&Object.prototype.hasOwnProperty.call(update,"status")&&!["open","in_progress","closed","cancelled","successful","unsuccessful","rejected"].includes(update.status))return send(res,400,{error:"Invalid buyer request status."});
    if(entity==="users"&&Object.prototype.hasOwnProperty.call(update,"kycStatus")&&!["pending","approved","rejected"].includes(update.kycStatus))return send(res,400,{error:"Invalid KYC decision."});
    if(entity==="users"&&update.kycStatus==="approved"){update.status="active";update.isVerified=true;update.verifiedAt=new Date();}
    if(entity==="users"&&update.kycStatus==="rejected"){update.isVerified=false;update.status="rejected";}
