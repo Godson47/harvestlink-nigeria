@@ -27,7 +27,9 @@ module.exports=async function handler(req,res,path){
   if(path==="health"&&method==="GET"){await db.command({ping:1});return send(res,200,{status:"ok",database:dbName,mongo:"connected"});}
   if(path==="listings"&&method==="GET"){
    const rows=await db.collection("listings").find({status:"active"}).sort({createdAt:-1}).limit(100).toArray();
-   return send(res,200,{listings:rows.map(out)});
+   const verified=await db.collection("users").find({role:"farmer",status:"active",kycStatus:"approved",isVerified:true},{projection:{name:1,farmName:1}}).toArray();
+   const names=new Set(verified.flatMap(u=>[u.name,u.farmName].filter(Boolean).map(n=>String(n).trim().toLowerCase())));
+   return send(res,200,{listings:rows.map(x=>({...out(x),isVerified:names.has(String(x.sellerName||"").trim().toLowerCase())}))});
   }
   if(path==="farmers"&&method==="GET"){
    const rows=await db.collection("users").find({role:"farmer",status:"active",kycStatus:"approved",isVerified:true},{projection:{name:1,farmName:1,location:1,crops:1,profileImageUrl:1,verifiedAt:1,createdAt:1}}).sort({verifiedAt:-1}).limit(100).toArray();
