@@ -1,6 +1,6 @@
 # HarvestLink Nigeria
 
-HarvestLink Nigeria is an agricultural produce discovery and coordination marketplace.
+HarvestLink Nigeria is a responsive agricultural produce marketplace for farmers, buyers and supply-chain partners.
 
 ## Live project
 - Website: https://harvestlink-nigeria.vercel.app
@@ -9,14 +9,16 @@ HarvestLink Nigeria is an agricultural produce discovery and coordination market
 - Database: `harvestlink`
 
 ## Stack
-- Static responsive marketplace frontend
-- Vercel serverless API routes in `api/[[...path]].js`
+- Responsive static HTML/CSS/JavaScript marketplace
+- One Vercel serverless API entry point (`api/index.js`) dispatching requests using the `path` query parameter. This keeps the project within the Vercel Hobby serverless-function limit.
+- Shared server-side API handler at `api/_lib/handler.js`
 - MongoDB Atlas database
-- HttpOnly, Secure, SameSite=Strict signed admin session cookie
+- Signed HttpOnly, Secure session cookies for admin and user accounts
+- Passwords stored as salted scrypt hashes for registered users
 
 ## Deploy and configure
-The Vercel project needs these environment variables for all target environments:
-- `MONGODB_URI` — secret MongoDB Atlas connection string for the dedicated `harvestlink` database
+The Vercel project needs these environment variables for production, preview and development:
+- `MONGODB_URI` — secret MongoDB Atlas connection string
 - `MONGODB_DB` — `harvestlink`
 - `ADMIN_EMAIL` — administrator login email
 - `ADMIN_PASSWORD` — strong administrator password
@@ -24,24 +26,21 @@ The Vercel project needs these environment variables for all target environments
 
 Never put database credentials or admin passwords in browser JavaScript, GitHub, or public files. See [MongoDB setup](docs/MONGODB_SETUP.md).
 
-## Admin features
-- Overview and counts
-- Create, edit, publish/pause and delete produce listings
-- Review member records and update profile status
-- Update order fulfilment and payment-status fields
-- Review reports and record admin notes
-- Review buyer requests submitted through the public site
-- CSV exports and administrator audit log
+## Current functionality
+- Public produce listings loaded from MongoDB; no fake sample listings are displayed when the database is empty
+- Buyer requests saved to MongoDB and available to administrators
+- Buyer account and farmer account registration
+- Farmer registration collects farm details and identity information for KYC review
+- Admin dashboard supports listing management, user status management, KYC approval/rejection, order status updates, report review, buyer request closure/reopening, CSV exports and an audit log
+- Public verified-farmer directory only displays farmers approved by an administrator
+- Listing records are marked verified when their seller name matches an approved farmer/farm name
 
-## Data model
-Collections include `listings`, `users`, `orders`, `reports`, `buyer_requests`, `admin_audit_logs`, `categories`, `reviews`, `conversations`, `payments`, and `platform_settings`. Indexes are configured for common lookups.
-
-## Important operational limits
-- Only the initial administrator login is enabled; a full buyer/supplier account lifecycle and password recovery still need implementing before public user registration.
-- Product image URLs are supported. Uploading image files requires a dedicated object-storage integration.
-- Order/payment fields are administrative tracking fields only. No payment processor is connected, and updating a payment status does not move money.
-- Demo produce cards are displayed when the live database has no published listings. Replace them with verified supplier data before representing them as real offers.
-- Do not enter real customer data until privacy, account lifecycle, backups, monitoring, and operational processes have been reviewed.
+## Production limitations to address before a public launch
+- Identity-document file uploads are not enabled; KYC currently collects document type/number and an optional secure document URL.
+- Password reset, email verification, login rate limiting, staff roles and a full account recovery workflow are not yet implemented.
+- Product images use supplied image URLs. A managed image/file upload service is not connected.
+- Order and payment status fields are for administrative tracking only. No payment processor, refunds or payment reconciliation is connected.
+- Review privacy, consent, KYC document handling, backups, monitoring and incident response before entering real customer identity data at scale.
 
 ## Local development
 Install dependencies with `npm install`. Configure the environment variables above in a local `.env` file (never commit it), then run the app through Vercel CLI or deploy to Vercel.
