@@ -1,1 +1,0 @@
-module.exports=(req,res)=>require("../../_lib/handler")(req,res,"admin/reports/"+req.query.id);
