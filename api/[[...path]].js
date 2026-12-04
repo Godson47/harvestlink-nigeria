@@ -40,6 +40,7 @@ module.exports = async function handler(req, res) {
   try {
     const c = await client();
     db = c.db(dbName);
+    if (path === "health" && method === "GET") { await db.command({ ping: 1 }); return send(res, 200, { status: "ok", database: dbName, mongo: "connected" }); }
     if (path === "admin/login" && method === "POST") {
       const { email, password } = req.body || {};
       const a = Buffer.from(String(email || "").trim().toLowerCase());
