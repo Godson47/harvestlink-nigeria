@@ -16,6 +16,25 @@ async function audit(db,actor,action,entity,id,details={}){await db.collection("
 function hashPassword(password,salt=crypto.randomBytes(16).toString("hex")){const hash=crypto.scryptSync(password,salt,64).toString("hex");return salt+":"+hash;}
 function checkPassword(password,stored){if(!stored||!stored.includes(":"))return false;const [salt,hash]=stored.split(":");const candidate=crypto.scryptSync(password,salt,64);const actual=Buffer.from(hash,"hex");return candidate.length===actual.length&&crypto.timingSafeEqual(candidate,actual);}
 function clean(v,max=250){return String(v??"").trim().slice(0,max);}
+async function seedMarketData(db){
+ const marker=await db.collection("system_settings").findOne({_id:"marketplace-seed-v1"});if(marker)return;
+ const categories=db.collection("product_categories"),filters=db.collection("filter_definitions");
+ if(await categories.countDocuments()===0)await categories.insertMany([
+  {name:"Grains",description:"Rice, maize, sorghum and other grains",active:true,order:1},
+  {name:"Vegetables",description:"Fresh vegetables and leafy greens",active:true,order:2},
+  {name:"Roots & tubers",description:"Cassava, yam, potatoes and related crops",active:true,order:3},
+  {name:"Fruits",description:"Fresh seasonal fruits",active:true,order:4},
+  {name:"Legumes & pulses",description:"Beans, soybeans, groundnuts and pulses",active:true,order:5},
+  {name:"Livestock & poultry",description:"Livestock and poultry products",active:true,order:6},
+  {name:"Other produce",description:"Other agricultural products",active:true,order:7}
+ ]);
+ if(await filters.countDocuments()===0)await filters.insertMany([
+  {name:"qualityGrade",label:"Quality grade",type:"select",options:["Premium","Grade A","Grade B","Standard"],subFilters:[],active:true,order:1},
+  {name:"packaging",label:"Packaging",type:"select",options:["Bulk","Bag","Crate","Sack"],subFilters:[],active:true,order:2},
+  {name:"productionMethod",label:"Production method",type:"select",options:["Conventional","Organic","Integrated"],subFilters:[],active:true,order:3}
+ ]);
+ await db.collection("system_settings").updateOne({_id:"marketplace-seed-v1"},{$setOnInsert:{createdAt:new Date()}},{upsert:true});
+}
 module.exports=async function handler(req,res,path){
  res.setHeader("Cache-Control","no-store");
  const method=req.method;
@@ -35,8 +54,8 @@ module.exports=async function handler(req,res,path){
  try{
   db=(await dbClient()).db(dbName);
   if(path==="health"&&method==="GET"){await db.command({ping:1});return send(res,200,{status:"ok",database:dbName,mongo:"connected"});}
-  if(path==="filters"&&method==="GET"){const rows=await db.collection("filter_definitions").find({active:{$ne:false}}).sort({order:1,name:1}).toArray();return send(res,200,{filters:rows.map(out)});}
-  if(path==="categories"&&method==="GET"){const rows=await db.collection("product_categories").find({active:{$ne:false}}).sort({order:1,name:1}).toArray();return send(res,200,{categories:rows.map(out)});}
+  if(path==="filters"&&method==="GET"){await seedMarketData(db);const rows=await db.collection("filter_definitions").find({active:{$ne:false}}).sort({order:1,name:1}).toArray();return send(res,200,{filters:rows.map(out)});}
+  if(path==="categories"&&method==="GET"){await seedMarketData(db);const rows=await db.collection("product_categories").find({active:{$ne:false}}).sort({order:1,name:1}).toArray();return send(res,200,{categories:rows.map(out)});}
   if(path==="listings"&&method==="GET"){
    const rows=await db.collection("listings").find({status:"active"}).sort({createdAt:-1}).limit(100).toArray();
    const verified=await db.collection("users").find({role:"farmer",status:"active",kycStatus:"approved",isVerified:true},{projection:{name:1,farmName:1}}).toArray();
@@ -49,7 +68,7 @@ module.exports=async function handler(req,res,path){
   }
   if(path==="requests"&&method==="POST"){
    const b=req.body||{};for(const k of ["crop","quantity","location"])if(!clean(b[k]))return send(res,400,{error:"Crop, quantity and delivery location are required."});
-   const buyerSession=readCookie(req,userCookie);const row={crop:clean(b.crop,120),quantity:clean(b.quantity,100),location:clean(b.location,160),notes:clean(b.notes,2000),buyerId:buyerSession?String(buyerSession.id):null,buyerEmail:buyerSession?buyerSession.email:null,status:"open",createdAt:new Date()};
+   const buyerSession=readCookie(req,userCookie);if(!buyerSession)return send(res,401,{error:"Sign in or create a buyer account to submit and track requests."});if(buyerSession.role!=="buyer")return send(res,403,{error:"Only buyer accounts can submit buyer requests."});const row={crop:clean(b.crop,120),quantity:clean(b.quantity,100),location:clean(b.location,160),notes:clean(b.notes,2000),buyerId:buyerSession?String(buyerSession.id):null,buyerEmail:buyerSession?buyerSession.email:null,status:"open",createdAt:new Date()};
    const r=await db.collection("buyer_requests").insertOne(row);return send(res,201,{ok:true,id:String(r.insertedId)});
   }
   if(path==="auth/register"&&method==="POST"){
