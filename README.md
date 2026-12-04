@@ -1,46 +1,54 @@
 # HarvestLink Nigeria
 
-HarvestLink Nigeria is a responsive agricultural produce marketplace for farmers, buyers and supply-chain partners.
+HarvestLink Nigeria is a responsive agricultural produce marketplace connecting farmers, buyers and supply-chain partners.
 
 ## Live project
-- Website: https://harvestlink-nigeria.vercel.app
-- Admin dashboard: https://harvestlink-nigeria.vercel.app/admin.html
-- MongoDB Atlas project: `HarvestLink Nigeria`
-- Database: `harvestlink`
+- Home: https://harvestlink-nigeria.vercel.app
+- Produce discovery: https://harvestlink-nigeria.vercel.app/products.html
+- Account dashboard: https://harvestlink-nigeria.vercel.app/dashboard.html
+- Administrator portal: https://harvestlink-nigeria.vercel.app/admin.html
+- MongoDB Atlas database: `harvestlink`
 
 ## Stack
-- Responsive static HTML/CSS/JavaScript marketplace
-- One Vercel serverless API entry point (`api/index.js`) dispatching requests using the `path` query parameter. This keeps the project within the Vercel Hobby serverless-function limit.
-- Shared server-side API handler at `api/_lib/handler.js`
-- MongoDB Atlas database
-- Signed HttpOnly, Secure session cookies for admin and user accounts
-- Passwords stored as salted scrypt hashes for registered users
+- Responsive HTML, CSS and JavaScript pages
+- Vercel serverless API router at `api/index.js`, with shared request handling in `api/_lib/handler.js`
+- MongoDB Atlas for accounts, produce, requests, filters, product categories, audit logs and subscriptions
+- HttpOnly, Secure, SameSite session cookies
+- Passwords hashed with Node.js scrypt
+- Paystack checkout integration for monthly farmer subscriptions (requires a Paystack secret key)
 
-## Deploy and configure
-The Vercel project needs these environment variables for production, preview and development:
-- `MONGODB_URI` — secret MongoDB Atlas connection string
+## Vercel environment variables
+Set these for Production, Preview and Development as appropriate:
+- `MONGODB_URI` — MongoDB Atlas connection string
 - `MONGODB_DB` — `harvestlink`
 - `ADMIN_EMAIL` — administrator login email
 - `ADMIN_PASSWORD` — strong administrator password
-- `ADMIN_SESSION_SECRET` — long random secret used to sign session cookies
+- `ADMIN_SESSION_SECRET` — long random signing secret
+- `PAYSTACK_SECRET_KEY` — Paystack secret key, required to accept subscription payments
+- `APP_URL` — canonical public URL, e.g. `https://harvestlink-nigeria.vercel.app`
 
-Never put database credentials or admin passwords in browser JavaScript, GitHub, or public files. See [MongoDB setup](docs/MONGODB_SETUP.md).
+Never put database credentials, admin passwords, or payment-provider secret keys in browser JavaScript, GitHub files, or public assets. See `docs/MONGODB_SETUP.md` and `docs/ADMIN_SETUP.md`.
 
 ## Current functionality
-- Public produce listings loaded from MongoDB; no fake sample listings are displayed when the database is empty
-- Buyer requests saved to MongoDB and available to administrators
-- Buyer account and farmer account registration
-- Farmer registration collects farm details and identity information for KYC review
-- Admin dashboard supports listing management, user status management, KYC approval/rejection, order status updates, report review, buyer request closure/reopening, CSV exports and an audit log
-- Public verified-farmer directory only displays farmers approved by an administrator
-- Listing records are marked verified when their seller name matches an approved farmer/farm name
+- Public produce discovery page with search, category, availability, location, price, quantity and verified-farmer filters
+- Administrator-managed filter definitions, nested subfilters and product categories stored in MongoDB
+- Default product classes and search filters are seeded once on first marketplace access
+- Farmer and buyer registration and sign-in
+- Farmer KYC identity image upload (JPG, PNG or WebP, maximum 600 KB); identity documents are served only through an authenticated administrator endpoint
+- Farmer dashboard with listing submission, KYC state, subscription status and listing/sales statistics
+- Produce submitted by farmers remains pending until an administrator approves it; rejected listings are deleted
+- Buyer dashboard with request history and successful, unsuccessful and pending request totals
+- Buyer requests are tied to the signed-in buyer account
+- Monthly farmer subscription checkout of ₦5,000 via Paystack; server verifies payment before activating 30 days of access
+- Admin dashboard for listings, members/KYC, orders, reports, buyer requests, filters, product classes, subscriptions, CSV exports and audit activity
+- Verified farmer directory only shows farmers whose KYC has been approved
 
-## Production limitations to address before a public launch
-- Identity-document file uploads are not enabled; KYC currently collects document type/number and an optional secure document URL.
-- Password reset, email verification, login rate limiting, staff roles and a full account recovery workflow are not yet implemented.
-- Product images use supplied image URLs. A managed image/file upload service is not connected.
-- Order and payment status fields are for administrative tracking only. No payment processor, refunds or payment reconciliation is connected.
-- Review privacy, consent, KYC document handling, backups, monitoring and incident response before entering real customer identity data at scale.
+## Required launch checks
+- Add `PAYSTACK_SECRET_KEY` in Vercel to activate subscription checkout. Until it is configured, the subscription endpoint intentionally returns a configuration error.
+- Configure MongoDB Atlas Network Access to permit Vercel connections, using a restricted allowlist strategy appropriate for your setup.
+- Test farmer KYC approval, subscription payment, listing approval/rejection, buyer request outcomes, backups and access control in a non-production test account before onboarding real users.
+- Add rate limiting, password reset/email verification, operational monitoring and formal KYC retention/consent procedures before a wider public launch.
+- Current produce photos use farmer-provided image URLs; a managed image storage service is not configured.
 
 ## Local development
-Install dependencies with `npm install`. Configure the environment variables above in a local `.env` file (never commit it), then run the app through Vercel CLI or deploy to Vercel.
+Run `npm install`, set the environment variables in an untracked local `.env` file, and use the Vercel CLI or deploy to Vercel to run the serverless API.
