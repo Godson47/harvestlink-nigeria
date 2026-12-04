@@ -35,6 +35,8 @@ module.exports=async function handler(req,res,path){
  try{
   db=(await dbClient()).db(dbName);
   if(path==="health"&&method==="GET"){await db.command({ping:1});return send(res,200,{status:"ok",database:dbName,mongo:"connected"});}
+  if(path==="filters"&&method==="GET"){const rows=await db.collection("filter_definitions").find({active:{$ne:false}}).sort({order:1,name:1}).toArray();return send(res,200,{filters:rows.map(out)});}
+  if(path==="categories"&&method==="GET"){const rows=await db.collection("product_categories").find({active:{$ne:false}}).sort({order:1,name:1}).toArray();return send(res,200,{categories:rows.map(out)});}
   if(path==="listings"&&method==="GET"){
    const rows=await db.collection("listings").find({status:"active"}).sort({createdAt:-1}).limit(100).toArray();
    const verified=await db.collection("users").find({role:"farmer",status:"active",kycStatus:"approved",isVerified:true},{projection:{name:1,farmName:1}}).toArray();
@@ -47,7 +49,7 @@ module.exports=async function handler(req,res,path){
   }
   if(path==="requests"&&method==="POST"){
    const b=req.body||{};for(const k of ["crop","quantity","location"])if(!clean(b[k]))return send(res,400,{error:"Crop, quantity and delivery location are required."});
-   const row={crop:clean(b.crop,120),quantity:clean(b.quantity,100),location:clean(b.location,160),notes:clean(b.notes,2000),status:"open",createdAt:new Date()};
+   const buyerSession=readCookie(req,userCookie);const row={crop:clean(b.crop,120),quantity:clean(b.quantity,100),location:clean(b.location,160),notes:clean(b.notes,2000),buyerId:buyerSession?String(buyerSession.id):null,buyerEmail:buyerSession?buyerSession.email:null,status:"open",createdAt:new Date()};
    const r=await db.collection("buyer_requests").insertOne(row);return send(res,201,{ok:true,id:String(r.insertedId)});
   }
   if(path==="auth/register"&&method==="POST"){
@@ -60,11 +62,13 @@ module.exports=async function handler(req,res,path){
    const row={name:clean(b.name,140),email,phone:clean(b.phone,40),role:b.role,accountType:b.role,status:isFarmer?"pending_kyc":"active",kycStatus:isFarmer?"pending":"not_required",isVerified:false,passwordHash:hashPassword(password),createdAt:new Date(),updatedAt:new Date()};
    if(!row.name||!row.phone)return send(res,400,{error:"Full name and phone number are required."});
    if(isFarmer){
-    row.farmName=clean(b.farmName,160);row.location=clean(b.location,200);row.farmSize=clean(b.farmSize,100);row.crops=clean(b.crops,1000);row.idType=clean(b.idType,60);row.idNumber=clean(b.idNumber,100);row.idDocumentUrl=clean(b.idDocumentUrl,2000);row.kycSubmittedAt=new Date();
-    if(!row.farmName||!row.location||!row.crops||!row.idType||!row.idNumber)return send(res,400,{error:"Complete the farm and identity verification fields before submitting."});
+    row.farmName=clean(b.farmName,160);row.location=clean(b.location,200);row.farmSize=clean(b.farmSize,100);row.crops=clean(b.crops,1000);row.idType=clean(b.idType,60);row.idNumber=clean(b.idNumber,100);row.idDocumentUrl=clean(b.idDocumentUrl,2000);row.idDocumentData=typeof b.idDocumentData==="string"?b.idDocumentData:"";row.kycSubmittedAt=new Date();
+    if(!row.farmName||!row.location||!row.crops||!row.idType||!row.idNumber||!row.idDocumentData)return send(res,400,{error:"Complete farm and identity details and upload an identity image."});
+     if(!/^data:image\/(jpeg|png|webp);base64,/.test(row.idDocumentData))return send(res,400,{error:"Upload a JPG, PNG or WebP identity image."});
+     const encoded=row.idDocumentData.split(",")[1]||"";if(Math.floor(encoded.length*3/4)>600*1024)return send(res,413,{error:"Identity image must be 600 KB or smaller."});
    }
    const r=await users.insertOne(row);setCookie(res,userCookie,token({id:String(r.insertedId),email,role:b.role}));
-   const safe=out({_id:r.insertedId,...row});delete safe.kycDocumentUrl;return send(res,201,{ok:true,user:safe,message:isFarmer?"Account created. Your KYC is pending admin review.":"Account created successfully."});
+   const safe=out({_id:r.insertedId,...row});delete safe.passwordHash;delete safe.idDocumentData;delete safe.idDocumentUrl;delete safe.idNumber;return send(res,201,{ok:true,user:safe,message:isFarmer?"Account created. Your KYC is pending admin review.":"Account created successfully."});
   }
   if(path==="auth/login"&&method==="POST"){
    const b=req.body||{},email=clean(b.email,254).toLowerCase(),user=await db.collection("users").findOne({email});
@@ -75,34 +79,82 @@ module.exports=async function handler(req,res,path){
   }
   if(path==="auth/session"&&method==="GET"){
    const s=readCookie(req,userCookie);if(!s)return send(res,401,{authenticated:false});
-   const user=await db.collection("users").findOne(idFilter(s.id));return user?send(res,200,{authenticated:true,user:out(user)}):send(res,401,{authenticated:false});
+   const user=await db.collection("users").findOne(idFilter(s.id));if(!user)return send(res,401,{authenticated:false});const safe=out(user);delete safe.idDocumentData;delete safe.idDocumentUrl;delete safe.idNumber;return send(res,200,{authenticated:true,user:safe});
   }
   if(path==="auth/logout"&&method==="POST"){clearCookie(res,userCookie);return send(res,200,{ok:true});}
+  if(path==="user/dashboard"&&method==="GET"){
+   const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in required."});
+   const user=await db.collection("users").findOne(idFilter(session.id));if(!user)return send(res,401,{error:"Account not found."});
+   if(user.role==="farmer"){
+    const listings=await db.collection("listings").find({sellerId:String(user._id)}).sort({createdAt:-1}).limit(200).toArray();
+    const orders=await db.collection("orders").find({farmerId:String(user._id)}).toArray();
+    const subscription=await db.collection("subscriptions").findOne({userId:String(user._id)},{sort:{createdAt:-1}});
+    const sold=orders.filter(x=>["completed","delivered","successful"].includes(String(x.status||"").toLowerCase()));
+    const safe=out(user);delete safe.idDocumentData;delete safe.idDocumentUrl;delete safe.idNumber;
+    return send(res,200,{user:safe,listings:listings.map(out),orders:orders.map(out),subscription:subscription?out(subscription):null,stats:{totalListings:listings.length,activeListings:listings.filter(x=>x.status==="active").length,pendingListings:listings.filter(x=>x.status==="pending_approval").length,totalSoldQuantity:sold.reduce((n,x)=>n+Number(x.quantity||0),0),totalSalesNgn:sold.reduce((n,x)=>n+Number(x.totalNgn||x.amountNgn||0),0)}});
+   }
+   const requests=await db.collection("buyer_requests").find({buyerId:String(user._id)}).sort({createdAt:-1}).limit(200).toArray();
+   const successful=requests.filter(x=>["successful","completed","closed"].includes(String(x.status||"").toLowerCase())).length,unsuccessful=requests.filter(x=>["unsuccessful","rejected","cancelled"].includes(String(x.status||"").toLowerCase())).length;
+   return send(res,200,{user:out(user),requests:requests.map(out),stats:{totalRequests:requests.length,successful,unsuccessful,pending:requests.length-successful-unsuccessful}});
+  }
+  if(path==="farmer/listings"&&method==="POST"){
+   const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in to submit a listing."});
+   if(session.role!=="farmer")return send(res,403,{error:"Only farmer accounts can submit produce listings."});
+   const user=await db.collection("users").findOne(idFilter(session.id));if(!user||user.kycStatus!=="approved"||user.isVerified!==true)return send(res,403,{error:"Your farmer KYC must be approved before submitting listings."});
+   const sub=await db.collection("subscriptions").findOne({userId:String(user._id),status:"active",expiresAt:{$gt:new Date()}});
+   if(!sub)return send(res,402,{error:"An active ₦5,000 monthly farmer subscription is required to submit listings."});
+   const b=req.body||{};if(!clean(b.name)||!clean(b.category)||!clean(b.location)||!Number.isFinite(Number(b.quantity))||Number(b.quantity)<=0)return send(res,400,{error:"Product, category, location and positive quantity are required."});
+   const row={name:clean(b.name,160),category:clean(b.category,100),description:clean(b.description,4000),priceNgn:Math.max(0,Number(b.priceNgn||0)),unit:clean(b.unit||"kg",40),quantity:Number(b.quantity),location:clean(b.location,200),imageUrl:clean(b.imageUrl,2000),status:"pending_approval",sellerId:String(user._id),sellerName:clean(user.farmName||user.name,160),harvestDate:clean(b.harvestDate,30),createdAt:new Date(),updatedAt:new Date()};
+   const r=await db.collection("listings").insertOne(row);return send(res,201,{ok:true,listing:out({_id:r.insertedId,...row}),message:"Listing submitted for administrator approval."});
+  }
+  if(path==="subscription/initialize"&&method==="POST"){
+   const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in first."});if(session.role!=="farmer")return send(res,403,{error:"Farmer accounts only."});
+   if(!process.env.PAYSTACK_SECRET_KEY)return send(res,503,{error:"Subscription payments are not configured. Add PAYSTACK_SECRET_KEY in Vercel."});
+   const user=await db.collection("users").findOne(idFilter(session.id));if(!user||user.kycStatus!=="approved")return send(res,403,{error:"Your KYC must be approved before subscribing."});
+   const reference="HL-"+String(user._id)+"-"+Date.now();
+   const response=await fetch("https://api.paystack.co/transaction/initialize",{method:"POST",headers:{"Authorization":"Bearer "+process.env.PAYSTACK_SECRET_KEY,"Content-Type":"application/json"},body:JSON.stringify({email:user.email,amount:500000,currency:"NGN",reference,callback_url:(process.env.APP_URL||"https://harvestlink-nigeria.vercel.app")+"/?subscription=verify&reference="+encodeURIComponent(reference),metadata:{userId:String(user._id),purpose:"farmer_monthly_subscription"}})});
+   const result=await response.json();if(!response.ok||!result.status)return send(res,502,{error:result.message||"Could not start subscription payment."});
+   await db.collection("subscriptions").insertOne({userId:String(user._id),email:user.email,reference,amountNgn:5000,status:"pending",createdAt:new Date()});
+   return send(res,200,{authorizationUrl:result.data.authorization_url,reference});
+  }
+  if(path==="subscription/verify"&&method==="POST"){
+   const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in to verify payment."});if(!process.env.PAYSTACK_SECRET_KEY)return send(res,503,{error:"Subscription payments are not configured."});
+   const reference=clean((req.body||{}).reference,180);if(!reference)return send(res,400,{error:"Payment reference is required."});
+   const check=await fetch("https://api.paystack.co/transaction/verify/"+encodeURIComponent(reference),{headers:{"Authorization":"Bearer "+process.env.PAYSTACK_SECRET_KEY}});
+   const result=await check.json();if(!check.ok||!result.status||result.data.status!=="success"||Number(result.data.amount)!==500000)return send(res,402,{error:"Payment has not been confirmed."});
+   const sub=await db.collection("subscriptions").findOne({reference,userId:String(session.id)});if(!sub)return send(res,404,{error:"Subscription reference not found for this account."});
+   const expiresAt=new Date(Date.now()+30*24*60*60*1000);await db.collection("subscriptions").updateOne({_id:sub._id},{$set:{status:"active",paidAt:new Date(),expiresAt,paymentChannel:result.data.channel}});
+   await db.collection("payment_transactions").updateOne({reference},{$set:{userId:String(session.id),amountNgn:5000,status:"success",provider:"paystack",verifiedAt:new Date()}},{upsert:true});
+   return send(res,200,{ok:true,expiresAt,message:"Subscription activated for 30 days."});
+  }
   const admin=readCookie(req,adminCookie);if(!admin||admin.role!=="admin")return send(res,401,{error:"Administrator sign-in required."});
   if(path==="admin/dashboard"&&method==="GET"){
-   const [listings,users,orders,reports,requests,activity]=await Promise.all([
-    db.collection("listings").find({}).sort({createdAt:-1}).limit(500).toArray(),db.collection("users").find({}).sort({createdAt:-1}).limit(500).toArray(),db.collection("orders").find({}).sort({createdAt:-1}).limit(500).toArray(),db.collection("reports").find({}).sort({createdAt:-1}).limit(500).toArray(),db.collection("buyer_requests").find({}).sort({createdAt:-1}).limit(500).toArray(),db.collection("admin_audit_logs").find({}).sort({createdAt:-1}).limit(500).toArray()]);
-   return send(res,200,{listings:listings.map(out),users:users.map(out),orders:orders.map(out),reports:reports.map(out),requests:requests.map(out),activity:activity.map(out)});
+   const [listings,users,orders,reports,requests,activity,filters,categories,subscriptions]=await Promise.all([
+    db.collection("listings").find({}).sort({createdAt:-1}).limit(500).toArray(),db.collection("users").find({}).sort({createdAt:-1}).limit(500).toArray(),db.collection("orders").find({}).sort({createdAt:-1}).limit(500).toArray(),db.collection("reports").find({}).sort({createdAt:-1}).limit(500).toArray(),db.collection("buyer_requests").find({}).sort({createdAt:-1}).limit(500).toArray(),db.collection("admin_audit_logs").find({}).sort({createdAt:-1}).limit(500).toArray(),db.collection("filter_definitions").find({}).sort({order:1}).toArray(),db.collection("product_categories").find({}).sort({order:1}).toArray(),db.collection("subscriptions").find({}).sort({createdAt:-1}).limit(500).toArray()]);
+   return send(res,200,{listings:listings.map(out),users:users.map(out),orders:orders.map(out),reports:reports.map(out),requests:requests.map(out),activity:activity.map(out),filters:filters.map(out),categories:categories.map(out),subscriptions:subscriptions.map(out)});
   }
   const parts=path.split("/"),entity=parts[1],id=parts[2];
-  if(parts[0]!=="admin"||!["listings","users","orders","reports","requests"].includes(entity))return send(res,404,{error:"Not found."});
-  const col=({listings:"listings",users:"users",orders:"orders",reports:"reports",requests:"buyer_requests"})[entity];
-  if(method==="POST"&&!id&&entity==="listings"){
+  if(parts[0]!=="admin"||!["listings","users","orders","reports","requests","filters","categories","subscriptions"].includes(entity))return send(res,404,{error:"Not found."});
+  const col=({listings:"listings",users:"users",orders:"orders",reports:"reports",requests:"buyer_requests",filters:"filter_definitions",categories:"product_categories",subscriptions:"subscriptions"})[entity];
+  if(method==="POST"&&!id&&entity==="filters"){const b=req.body||{};if(!clean(b.name))return send(res,400,{error:"Filter name is required."});const row={name:clean(b.name,100),label:clean(b.label||b.name,120),type:["select","text","number","range","checkbox"].includes(b.type)?b.type:"select",options:Array.isArray(b.options)?b.options.map(x=>clean(x,100)).filter(Boolean).slice(0,100):[],subFilters:Array.isArray(b.subFilters)?b.subFilters.slice(0,50).map(x=>({name:clean(x.name,100),options:Array.isArray(x.options)?x.options.map(y=>clean(y,100)).filter(Boolean).slice(0,50):[]})):[],active:b.active!==false,order:Number(b.order||0),createdAt:new Date(),updatedAt:new Date()};const r=await db.collection(col).insertOne(row);await audit(db,admin.email,"created",entity,r.insertedId,{name:row.name});return send(res,201,{item:out({_id:r.insertedId,...row})});}
+   if(method==="POST"&&!id&&entity==="categories"){const b=req.body||{};if(!clean(b.name))return send(res,400,{error:"Category name is required."});const row={name:clean(b.name,100),description:clean(b.description,500),active:b.active!==false,order:Number(b.order||0),createdAt:new Date(),updatedAt:new Date()};const r=await db.collection(col).insertOne(row);await audit(db,admin.email,"created",entity,r.insertedId,{name:row.name});return send(res,201,{item:out({_id:r.insertedId,...row})});}
+   if(method==="POST"&&!id&&entity==="listings"){
    const b=req.body||{};if(!clean(b.name)||!clean(b.category))return send(res,400,{error:"Listing name and category are required."});
    const row={name:clean(b.name,160),category:clean(b.category,100),description:clean(b.description,4000),priceNgn:Number(b.priceNgn||0),unit:clean(b.unit||"kg",40),quantity:Number(b.quantity||0),location:clean(b.location,200),imageUrl:clean(b.imageUrl,2000),status:["active","draft","paused","sold_out","rejected"].includes(b.status)?b.status:"draft",sellerName:clean(b.sellerName,160),harvestDate:clean(b.harvestDate,30),createdAt:new Date(),updatedAt:new Date()};
    const r=await db.collection(col).insertOne(row);await audit(db,admin.email,"created",entity,r.insertedId,{name:row.name});return send(res,201,{listing:out({_id:r.insertedId,...row})});
   }
   if(id&&method==="PATCH"){
-   const b=req.body||{};let allowed=entity==="listings"?["name","category","description","priceNgn","unit","quantity","location","imageUrl","status","sellerName","harvestDate"]:entity==="users"?["status","role","name","phone","kycStatus","isVerified","adminNotes","farmName","location","crops"]:entity==="orders"?["status","paymentStatus","adminNotes"]:["status","adminNotes"];
+   const b=req.body||{};let allowed=entity==="listings"?["name","category","description","priceNgn","unit","quantity","location","imageUrl","status","sellerName","harvestDate"]:entity==="users"?["status","role","name","phone","kycStatus","isVerified","adminNotes","farmName","location","crops"]:entity==="orders"?["status","paymentStatus","adminNotes"]:entity==="filters"?["name","label","type","options","subFilters","active","order"]:entity==="categories"?["name","description","active","order"]:entity==="subscriptions"?["status","expiresAt","adminNotes"]:["status","adminNotes"];
    const update={};for(const k of allowed)if(Object.prototype.hasOwnProperty.call(b,k))update[k]=b[k];
    if(entity==="requests"&&Object.prototype.hasOwnProperty.call(update,"status")&&!["open","in_progress","closed","cancelled"].includes(update.status))return send(res,400,{error:"Invalid buyer request status."});
    if(entity==="users"&&Object.prototype.hasOwnProperty.call(update,"kycStatus")&&!["pending","approved","rejected"].includes(update.kycStatus))return send(res,400,{error:"Invalid KYC decision."});
    if(entity==="users"&&update.kycStatus==="approved"){update.status="active";update.isVerified=true;update.verifiedAt=new Date();}
    if(entity==="users"&&update.kycStatus==="rejected"){update.isVerified=false;update.status="rejected";}
+    if(entity==="listings"&&update.status==="rejected"){const r=await db.collection(col).deleteOne(idFilter(id));if(!r.deletedCount)return send(res,404,{error:"Listing not found."});await audit(db,admin.email,"rejected-and-deleted",entity,id);return send(res,200,{ok:true,deleted:true});}
    update.updatedAt=new Date();const r=await db.collection(col).updateOne(idFilter(id),{$set:update});if(!r.matchedCount)return send(res,404,{error:"Record not found."});
    await audit(db,admin.email,"updated",entity,id,update);return send(res,200,{ok:true});
   }
-  if(id&&method==="DELETE"&&entity==="listings"){const r=await db.collection(col).deleteOne(idFilter(id));if(!r.deletedCount)return send(res,404,{error:"Listing not found."});await audit(db,admin.email,"deleted",entity,id);return send(res,200,{ok:true});}
+  if(id&&method==="DELETE"&&["listings","filters","categories"].includes(entity)){const r=await db.collection(col).deleteOne(idFilter(id));if(!r.deletedCount)return send(res,404,{error:"Record not found."});await audit(db,admin.email,"deleted",entity,id);return send(res,200,{ok:true});}
   return send(res,405,{error:"Method not allowed."});
  }catch(e){console.error("HarvestLink API error",e);return send(res,500,{error:"A server error occurred. Check Vercel function logs for details."});}
 };
