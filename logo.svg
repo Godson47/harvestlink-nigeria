@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-labelledby="title desc">
+<title id="title">HarvestLink Nigeria</title><desc id="desc">HarvestLink agricultural brand with a green leaf, golden sunrise, tractor and cultivated fields.</desc>
+<defs>
+ <linearGradient id="green" x1="0" y1="0" x2="0.9" y2="1"><stop stop-color="#4d8a19"/><stop offset=".48" stop-color="#23651e"/><stop offset="1" stop-color="#073b18"/></linearGradient>
+ <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffe52a"/><stop offset="1" stop-color="#f6a900"/></linearGradient>
+</defs>
+<g transform="translate(12 12)">
+ <path d="M128 314C25 245 4 137 83 69 129 30 198 22 270 48 227 10 243-3 287 7 318 14 347 28 390 19 362 70 322 102 278 108 252 111 224 101 204 88 244 77 274 61 296 42 236 53 186 72 152 104 112 142 99 206 128 314Z" fill="url(#green)" stroke="#4c891d" stroke-width="3"/>
+ <path d="M286 104C307 127 321 149 327 177" fill="none" stroke="#367a20" stroke-width="8" stroke-linecap="round"/>
+ <circle cx="205" cy="163" r="54" fill="url(#gold)"/>
+ <g stroke="#f9c80d" stroke-width="8" stroke-linecap="round">
+ <path d="M205 91V77M160 105l-10-14M133 140l-16-5M258 105l10-14M278 140l16-5M137 184l-15 5M270 184l15 5"/>
+ </g>
+ <path d="M50 244Q154 198 285 229L350 253Q206 246 104 304Z" fill="#70a92a" stroke="#397b1b" stroke-width="3"/>
+ <path d="M60 267Q166 225 322 256M84 288Q198 246 344 270M110 308Q219 270 355 284" fill="none" stroke="#9fc342" stroke-width="8"/>
+ <g transform="translate(83 177)" fill="#06401b" stroke="#0a3818" stroke-width="5" stroke-linejoin="round">
+  <path d="M8 44V13Q8 3 20 3H54Q65 3 65 14V45H79L94 59V75H8Z"/>
+  <path d="M21 9H36V31H21ZM42 9H54V31H42Z" fill="#a6c96d"/>
+  <path d="M63 42H111L126 55V73H63Z"/>
+  <circle cx="31" cy="75" r="19" fill="#07391a"/><circle cx="31" cy="75" r="8" fill="#88a84d"/>
+  <circle cx="104" cy="75" r="14" fill="#07391a"/><circle cx="104" cy="75" r="6" fill="#88a84d"/>
+ </g>
+</g>
+<text x="390" y="213" font-family="Arial, Helvetica, sans-serif" font-size="142" font-weight="800" font-style="italic" letter-spacing="-8" fill="url(#green)" stroke="#17451b" stroke-width="1.5">HarvestLink</text>
+<path d="M422 260H570M1032 260H1176" stroke="#397a1d" stroke-width="4" stroke-linecap="round"/>
+<text x="600" y="280" font-family="Arial, Helvetica, sans-serif" font-size="43" font-weight="700" letter-spacing="19" fill="#1d5722">N I G E R I A</text>
+</svg>
