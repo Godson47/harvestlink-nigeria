@@ -21,7 +21,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const cash=v=>new Intl.NumberFormat('en-NG',{style:'currency',currency:'NGN',maximumFractionDigits:0}).format(Number(v||0));
 const day=v=>v?new Date(v).toLocaleDateString('en-NG',{day:'2-digit',month:'short',year:'numeric'}):'—';
 const tag=s=>'<span class="tag '+esc(s)+'">'+esc(String(s||'unknown').replaceAll('_',' '))+'</span>';
-async function api(path,opts={}){const r=await fetch('/api/'+path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})},credentials:'same-origin'});let d={};try{d=await r.json()}catch{}if(!r.ok)throw Error(d.error||'Request failed ('+r.status+')');return d}
+async function api(path,opts={}){const r=await fetch('/api?path='+encodeURIComponent(path),{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})},credentials:'same-origin'});let d={};try{d=await r.json()}catch{}if(!r.ok)throw Error(d.error||'Request failed ('+r.status+')');return d}
 function notify(msg,bad=false){$('toast').textContent=msg;$('toast').classList.remove('hidden');$('toast').style.background=bad?'#8d302b':'#203c2b';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),4000)}
 function loginMsg(msg){$('loginMsg').textContent=msg;$('loginMsg').classList.remove('hidden')}
 async function boot(){try{const s=await api('admin/session');if(s.authenticated)await enter(s.email)}catch{}}
