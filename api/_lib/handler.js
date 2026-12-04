@@ -20,6 +20,16 @@ module.exports=async function handler(req,res,path){
  res.setHeader("Cache-Control","no-store");
  const method=req.method;
  if(method==="OPTIONS")return res.status(204).end();
+ // Authenticate admin independently from MongoDB so database connectivity cannot block sign-in.
+ if(path==="admin/login"&&method==="POST"){
+  if(!process.env.ADMIN_EMAIL||!process.env.ADMIN_PASSWORD||!process.env.ADMIN_SESSION_SECRET)return send(res,503,{error:"Admin credentials are not configured in Vercel. Check ADMIN_EMAIL, ADMIN_PASSWORD and ADMIN_SESSION_SECRET."});
+  const b=req.body||{},email=clean(b.email,254).toLowerCase(),expected=clean(process.env.ADMIN_EMAIL,254).toLowerCase();
+  const ea=Buffer.from(email),eb=Buffer.from(expected),pa=Buffer.from(String(b.password||"")),pb=Buffer.from(String(process.env.ADMIN_PASSWORD));
+  if(ea.length!==eb.length||!crypto.timingSafeEqual(ea,eb)||pa.length!==pb.length||!crypto.timingSafeEqual(pa,pb))return send(res,401,{error:"Invalid email or password."});
+  setCookie(res,adminCookie,token({email:expected,role:"admin"}));return send(res,200,{ok:true,email:expected});
+ }
+ if(path==="admin/session"&&method==="GET"){const s=readCookie(req,adminCookie);return s&&s.role==="admin"?send(res,200,{authenticated:true,email:s.email}):send(res,401,{authenticated:false});}
+ if(path==="admin/logout"&&method==="POST"){clearCookie(res,adminCookie);return send(res,200,{ok:true});}
  if(!process.env.MONGODB_URI)return send(res,503,{error:"Database is not configured. Add MONGODB_URI in Vercel."});
  let db;
  try{
@@ -68,15 +78,6 @@ module.exports=async function handler(req,res,path){
    const user=await db.collection("users").findOne(idFilter(s.id));return user?send(res,200,{authenticated:true,user:out(user)}):send(res,401,{authenticated:false});
   }
   if(path==="auth/logout"&&method==="POST"){clearCookie(res,userCookie);return send(res,200,{ok:true});}
-  if(path==="admin/login"&&method==="POST"){
-   if(!process.env.ADMIN_EMAIL||!process.env.ADMIN_PASSWORD||!process.env.ADMIN_SESSION_SECRET)return send(res,503,{error:"Admin credentials are not configured in Vercel."});
-   const b=req.body||{},email=clean(b.email,254).toLowerCase(),expected=clean(process.env.ADMIN_EMAIL,254).toLowerCase();
-   const ea=Buffer.from(email),eb=Buffer.from(expected),pa=Buffer.from(String(b.password||"")),pb=Buffer.from(String(process.env.ADMIN_PASSWORD));
-   if(ea.length!==eb.length||!crypto.timingSafeEqual(ea,eb)||pa.length!==pb.length||!crypto.timingSafeEqual(pa,pb))return send(res,401,{error:"Invalid email or password."});
-   setCookie(res,adminCookie,token({email:expected,role:"admin"}));return send(res,200,{ok:true,email:expected});
-  }
-  if(path==="admin/session"&&method==="GET"){const s=readCookie(req,adminCookie);return s&&s.role==="admin"?send(res,200,{authenticated:true,email:s.email}):send(res,401,{authenticated:false});}
-  if(path==="admin/logout"&&method==="POST"){clearCookie(res,adminCookie);return send(res,200,{ok:true});}
   const admin=readCookie(req,adminCookie);if(!admin||admin.role!=="admin")return send(res,401,{error:"Administrator sign-in required."});
   if(path==="admin/dashboard"&&method==="GET"){
    const [listings,users,orders,reports,requests,activity]=await Promise.all([
