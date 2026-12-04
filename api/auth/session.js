@@ -1,0 +1,1 @@
+module.exports=(req,res)=>require("../_lib/handler")(req,res,"auth/session");
