@@ -73,7 +73,7 @@ module.exports=async function handler(req,res,path){
    if(session.role!=="farmer")return send(res,403,{error:"Only farmer accounts can upload listing media."});
    const b=req.body||{},uploadId=clean(b.uploadId,80),chunks=await db.collection("media_upload_chunks").find({uploadId,userId:String(session.id)}).sort({index:1}).toArray();
    if(!chunks.length||chunks.length!==Number(b.totalChunks)||chunks.some((c,i)=>c.index!==i||c.totalChunks!==chunks.length))return send(res,400,{error:"Upload is incomplete. Please try again."});
-   const first=chunks[0],totalBytes=first.size;
+   const first=chunks[0],totalBytes=first.size;if(first.kind==="video"&&(!Number.isFinite(Number(b.duration))||Number(b.duration)<=0||Number(b.duration)>60))return send(res,400,{error:"Product video must be 1 minute or shorter."});
    if(chunks.some(c=>c.size!==totalBytes||c.kind!==first.kind||c.mimeType!==first.mimeType))return send(res,400,{error:"Upload chunks do not match."});
    if(totalBytes<1||totalBytes>(first.kind==="video"?5*1024*1024:300*1024))return send(res,413,{error:"Media file exceeds the allowed size."});
    const binary=Buffer.concat(chunks.map(c=>Buffer.from(c.data,"base64")));
