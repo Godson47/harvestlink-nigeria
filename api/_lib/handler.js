@@ -57,12 +57,12 @@ module.exports=async function handler(req,res,path){
   db=(await dbClient()).db(dbName);
   if(path==="health"&&method==="GET"){await db.command({ping:1});return send(res,200,{status:"ok",database:dbName,mongo:"connected"});}
   if(path==="auth/forgot-password"&&method==="POST"){
-   const b=req.body||{},email=clean(b.email,254).toLowerCase();if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))return send(res,400,{error:"Enter a valid email address."});
+   const b=req.body||{},email=clean(b.email,254).toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return send(res,400,{error:"Enter a valid email address."});
    if(!process.env.RESEND_API_KEY||!process.env.APP_URL)return send(res,503,{error:"Password recovery email is not configured. Set RESEND_API_KEY and APP_URL in Vercel."});
    const user=await db.collection("users").findOne({email});
    if(user){const raw=crypto.randomBytes(32).toString("hex"),tokenHash=crypto.createHash("sha256").update(raw).digest("hex"),expiresAt=new Date(Date.now()+30*60*1000);
     await db.collection("password_reset_tokens").deleteMany({email});await db.collection("password_reset_tokens").insertOne({email,userId:String(user._id),tokenHash,expiresAt,createdAt:new Date()});
-    const url=process.env.APP_URL.replace(/\\/$/,"")+"/reset-password.html?token="+raw;
+    const url=process.env.APP_URL.replace(/\/$/,"")+"/reset-password.html?token="+raw;
     const mail=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.RESEND_FROM||"HarvestLink Nigeria <onboarding@resend.dev>",to:[email],subject:"Reset your HarvestLink password",html:"<p>Reset your HarvestLink password using the link below. It expires in 30 minutes.</p><p><a href=\\""+url+"\\">Reset password</a></p><p>If you did not request this, ignore this email.</p>"})});
     if(!mail.ok){console.error("Password reset email failed",await mail.text());return send(res,502,{error:"We could not send the reset email. Please try again later."});}
    }
@@ -261,11 +261,11 @@ module.exports=async function handler(req,res,path){
   if(path==="admin/subadmins"&&method==="GET"){const rows=await db.collection("admin_accounts").find({adminType:"subadmin"},{projection:{passwordHash:0}}).sort({createdAt:-1}).toArray();return send(res,200,{items:rows.map(out)});}
   if(path==="admin/subadmins"&&method==="POST"){
    if(admin.adminType==="subadmin")return send(res,403,{error:"Only the primary administrator can create sub-admins."});const b=req.body||{},email=clean(b.email,254).toLowerCase(),password=String(b.password||""),name=clean(b.name,140);
-   if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))return send(res,400,{error:"Enter a valid email address."});if(password.length<12)return send(res,400,{error:"Sub-admin password must contain at least 12 characters."});if(!name)return send(res,400,{error:"Name is required."});
+   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return send(res,400,{error:"Enter a valid email address."});if(password.length<12)return send(res,400,{error:"Sub-admin password must contain at least 12 characters."});if(!name)return send(res,400,{error:"Name is required."});
    if(email===clean(process.env.ADMIN_EMAIL,254).toLowerCase()||await db.collection("admin_accounts").findOne({email}))return send(res,409,{error:"An administrator with this email already exists."});
    const row={email,name,passwordHash:hashPassword(password),adminType:"subadmin",active:true,createdAt:new Date(),updatedAt:new Date()},result=await db.collection("admin_accounts").insertOne(row);await audit(db,admin.email,"created","admin_accounts",result.insertedId,{email});return send(res,201,{ok:true,item:{id:String(result.insertedId),email,name,adminType:"subadmin",active:true}});
   }
-  const subadminMatch=path.match(/^admin\\/subadmins\\/([^/]+)$/);
+  const subadminMatch=path.match(/^admin\/subadmins\/([^/]+)$/);
   if(subadminMatch&&method==="PATCH"){
    if(admin.adminType==="subadmin")return send(res,403,{error:"Only the primary administrator can manage sub-admins."});const b=req.body||{},update={updatedAt:new Date()};
    if(typeof b.active==="boolean")update.active=b.active;if(b.newPassword){if(String(b.newPassword).length<12)return send(res,400,{error:"Use at least 12 characters."});update.passwordHash=hashPassword(String(b.newPassword));}
