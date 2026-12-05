@@ -63,7 +63,8 @@ module.exports=async function handler(req,res,path){
    if(user){const raw=crypto.randomBytes(32).toString("hex"),tokenHash=crypto.createHash("sha256").update(raw).digest("hex"),expiresAt=new Date(Date.now()+30*60*1000);
     await db.collection("password_reset_tokens").deleteMany({email});await db.collection("password_reset_tokens").insertOne({email,userId:String(user._id),tokenHash,expiresAt,createdAt:new Date()});
     const url=process.env.APP_URL.replace(/\/$/,"")+"/reset-password.html?token="+raw;
-    const mail=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.RESEND_FROM||"HarvestLink Nigeria <onboarding@resend.dev>",to:[email],subject:"Reset your HarvestLink password",html:"<p>Reset your HarvestLink password using the link below. It expires in 30 minutes.</p><p><a href=\\""+url+"\\">Reset password</a></p><p>If you did not request this, ignore this email.</p>"})});
+     const emailHtml="<p>Reset your HarvestLink password using the link below. It expires in 30 minutes.</p><p><a href='"+url+"'>Reset password</a></p><p>If you did not request this, ignore this email.</p>";
+     const mail=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.RESEND_FROM||"HarvestLink Nigeria <onboarding@resend.dev>",to:[email],subject:"Reset your HarvestLink password",html:emailHtml})});
     if(!mail.ok){console.error("Password reset email failed",await mail.text());return send(res,502,{error:"We could not send the reset email. Please try again later."});}
    }
    return send(res,200,{ok:true,message:"If an account exists for that email, password reset instructions have been sent."});
