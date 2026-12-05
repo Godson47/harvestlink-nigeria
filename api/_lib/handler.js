@@ -317,21 +317,4 @@ module.exports=async function handler(req,res,path){
   if(id&&method==="DELETE"&&["listings","filters","categories"].includes(entity)){const r=await db.collection(col).deleteOne(idFilter(id));if(!r.deletedCount)return send(res,404,{error:"Record not found."});await audit(db,admin.email,"deleted",entity,id);return send(res,200,{ok:true});}
   return send(res,405,{error:"Method not allowed."});
  }catch(e){console.error("HarvestLink API error",e);return send(res,500,{error:"A server error occurred. Check Vercel function logs for details."});}
-}  if(path==="admin/login"&&method==="POST"){
-   if(!process.env.ADMIN_SESSION_SECRET)return send(res,503,{error:"Admin sessions are not configured in Vercel. Check ADMIN_SESSION_SECRET."});
-   const b=req.body||{},email=clean(b.email,254).toLowerCase(),password=String(b.password||"");
-   let matched=null;
-   if(process.env.MONGODB_URI){
-    try{const adb=(await dbClient()).db(dbName);matched=await adb.collection("admin_accounts").findOne({email,active:{$ne:false}});}catch(e){console.error("Admin account lookup failed",e);}
-   }
-   let valid=false;
-   if(matched) valid=checkPassword(password,matched.passwordHash);
-   else if(process.env.ADMIN_EMAIL&&process.env.ADMIN_PASSWORD){
-    const expected=clean(process.env.ADMIN_EMAIL,254).toLowerCase(),ea=Buffer.from(email),eb=Buffer.from(expected),pa=Buffer.from(password),pb=Buffer.from(String(process.env.ADMIN_PASSWORD));
-    valid=ea.length===eb.length&&crypto.timingSafeEqual(ea,eb)&&pa.length===pb.length&&crypto.timingSafeEqual(pa,pb);
-   }
-   if(!valid)return send(res,401,{error:"Invalid email or password."});
-   setCookie(res,adminCookie,token({email,id:matched?String(matched._id):"primary",role:"admin",adminType:matched?.adminType||"primary"}));
-   return send(res,200,{ok:true,email});
-  }
-;
+};
