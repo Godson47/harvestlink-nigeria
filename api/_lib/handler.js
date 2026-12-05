@@ -91,6 +91,45 @@ module.exports=async function handler(req,res,path){
    res.setHeader("Content-Type",asset.mimeType||"application/octet-stream");res.setHeader("Content-Length",String(asset.size));res.setHeader("Cache-Control",publicUse?"public, max-age=300":"private, no-store");res.setHeader("X-Content-Type-Options","nosniff");
    return res.status(200).send(Buffer.from(asset.data,"base64"));
   }
+
+  if(path==="messages/open"&&method==="POST"){
+   const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in as a buyer to contact a farmer."});
+   if(session.role!=="buyer")return send(res,403,{error:"Only buyer accounts can start a farmer conversation."});
+   const b=req.body||{},listingId=clean(b.listingId,24);
+   if(!ObjectId.isValid(listingId))return send(res,400,{error:"Choose a valid produce listing."});
+   const listing=await db.collection("listings").findOne({_id:new ObjectId(listingId),status:"active"});
+   if(!listing)return send(res,404,{error:"This listing is no longer available."});
+   const farmer=await db.collection("users").findOne({_id:new ObjectId(listing.sellerId),role:"farmer",status:"active",kycStatus:"approved",isVerified:true});
+   if(!farmer)return send(res,404,{error:"Verified farmer profile is unavailable."});
+   const filter={buyerId:String(session.id),sellerId:String(farmer._id),listingId:String(listing._id)};
+   let convo=await db.collection("chat_conversations").findOne(filter);
+   if(!convo){const row={...filter,buyerEmail:session.email,sellerName:clean(farmer.farmName||farmer.name,160),productName:clean(listing.name,160),createdAt:new Date(),updatedAt:new Date(),lastMessage:""};const r=await db.collection("chat_conversations").insertOne(row);convo={_id:r.insertedId,...row};}
+   return send(res,200,{conversation:out(convo)});
+  }
+  if(path==="messages/inbox"&&method==="GET"){
+   const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in to view messages."});
+   const key=session.role==="farmer"?"sellerId":"buyerId";
+   const rows=await db.collection("chat_conversations").find({[key]:String(session.id)}).sort({updatedAt:-1}).limit(100).toArray();
+   return send(res,200,{conversations:rows.map(out)});
+  }
+  const chatMatch=path.match(/^messages\/([a-f0-9]{24})$/i);
+  if(chatMatch&&method==="GET"){
+   const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in to view this conversation."});
+   const convo=await db.collection("chat_conversations").findOne({_id:new ObjectId(chatMatch[1])});if(!convo)return send(res,404,{error:"Conversation not found."});
+   if(String(session.id)!==convo.buyerId&&String(session.id)!==convo.sellerId)return send(res,403,{error:"You are not a participant in this conversation."});
+   const messages=await db.collection("chat_messages").find({conversationId:String(convo._id)}).sort({createdAt:1}).limit(500).toArray();
+   return send(res,200,{conversation:out(convo),messages:messages.map(out)});
+  }
+  if(chatMatch&&method==="POST"){
+   const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in to send a message."});
+   const convo=await db.collection("chat_conversations").findOne({_id:new ObjectId(chatMatch[1])});if(!convo)return send(res,404,{error:"Conversation not found."});
+   if(String(session.id)!==convo.buyerId&&String(session.id)!==convo.sellerId)return send(res,403,{error:"You are not a participant in this conversation."});
+   const textBody=clean((req.body||{}).message,2000);if(!textBody)return send(res,400,{error:"Write a message first."});
+   const row={conversationId:String(convo._id),buyerId:convo.buyerId,sellerId:convo.sellerId,senderId:String(session.id),senderRole:session.role,senderEmail:session.email,message:textBody,createdAt:new Date()};
+   const inserted=await db.collection("chat_messages").insertOne(row);
+   await db.collection("chat_conversations").updateOne({_id:convo._id},{$set:{lastMessage:textBody.slice(0,180),lastSenderRole:session.role,updatedAt:new Date()}});
+   return send(res,201,{ok:true,message:out({_id:inserted.insertedId,...row})});
+  }
   if(path==="filters"&&method==="GET"){await seedMarketData(db);const rows=await db.collection("filter_definitions").find({active:{$ne:false}}).sort({order:1,name:1}).toArray();return send(res,200,{filters:rows.map(out)});}
   if(path==="categories"&&method==="GET"){await seedMarketData(db);const rows=await db.collection("product_categories").find({active:{$ne:false}}).sort({order:1,name:1}).toArray();return send(res,200,{categories:rows.map(out)});}
   if(path==="listings"&&method==="GET"){
@@ -185,6 +224,11 @@ module.exports=async function handler(req,res,path){
    return send(res,200,{ok:true,expiresAt,message:"Subscription activated for 30 days."});
   }
   const admin=readCookie(req,adminCookie);if(!admin||admin.role!=="admin")return send(res,401,{error:"Administrator sign-in required."});
+  if(path==="admin/messages"&&method==="GET"){
+   const rows=await db.collection("chat_conversations").find({}).sort({updatedAt:-1}).limit(200).toArray();
+   const messages=await db.collection("chat_messages").find({conversationId:{$in:rows.map(x=>String(x._id))}}).sort({createdAt:1}).limit(3000).toArray();
+   return send(res,200,{conversations:rows.map(out),messages:messages.map(out)});
+  }
   const adminSession=readCookie(req,adminCookie);if(!adminSession||adminSession.role!=="admin")return send(res,401,{error:"Administrator sign-in required."});
   const docMatch=path.match(/^admin\/users\/([^/]+)\/document$/);
   if(docMatch&&method==="GET"){const u=await db.collection("users").findOne(idFilter(docMatch[1]),{projection:{idDocumentData:1,idDocumentUrl:1,idType:1,kycStatus:1,name:1}});if(!u)return send(res,404,{error:"User not found."});return send(res,200,{documentData:u.idDocumentData||null,facePhotoData:(await db.collection("users").findOne(idFilter(docMatch[1]),{projection:{profileImageData:1}}))?.profileImageData||null,documentUrl:u.idDocumentUrl||null,idType:u.idType||null,kycStatus:u.kycStatus||null,name:u.name||null});}
