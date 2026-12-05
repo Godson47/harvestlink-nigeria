@@ -175,7 +175,7 @@ module.exports=async function handler(req,res,path){
   }
   if(path==="auth/session"&&method==="GET"){
    const s=readCookie(req,userCookie);if(!s)return send(res,401,{authenticated:false});
-   const user=await db.collection("users").findOne(idFilter(s.id));if(!user)return send(res,401,{authenticated:false});const safe=out(user);delete safe.idDocumentData;delete safe.idDocumentUrl;delete safe.idNumber;return send(res,200,{authenticated:true,user:safe});
+   const user=await db.collection("users").findOne(idFilter(s.id));if(!user)return send(res,401,{authenticated:false});const safe=out(user);delete safe.idDocumentData;delete safe.profileImageData;delete safe.idDocumentUrl;delete safe.idNumber;return send(res,200,{authenticated:true,user:safe});
   }
   if(path==="auth/logout"&&method==="POST"){clearCookie(res,userCookie);return send(res,200,{ok:true});}
   if(path==="user/dashboard"&&method==="GET"){
@@ -186,7 +186,7 @@ module.exports=async function handler(req,res,path){
     const orders=await db.collection("orders").find({farmerId:String(user._id)}).toArray();
     const subscription=await db.collection("subscriptions").findOne({userId:String(user._id)},{sort:{createdAt:-1}});
     const sold=orders.filter(x=>["completed","delivered","successful"].includes(String(x.status||"").toLowerCase()));
-    const safe=out(user);delete safe.idDocumentData;delete safe.idDocumentUrl;delete safe.idNumber;
+    const safe=out(user);delete safe.idDocumentData;delete safe.profileImageData;delete safe.idDocumentUrl;delete safe.idNumber;
     return send(res,200,{user:safe,listings:listings.map(out),orders:orders.map(out),subscription:subscription?out(subscription):null,stats:{totalListings:listings.length,activeListings:listings.filter(x=>x.status==="active").length,pendingListings:listings.filter(x=>x.status==="pending_approval").length,totalSoldQuantity:sold.reduce((n,x)=>n+Number(x.quantity||0),0),totalSalesNgn:sold.reduce((n,x)=>n+Number(x.totalNgn||x.amountNgn||0),0)}});
    }
    const requests=await db.collection("buyer_requests").find({buyerId:String(user._id)}).sort({createdAt:-1}).limit(200).toArray();
