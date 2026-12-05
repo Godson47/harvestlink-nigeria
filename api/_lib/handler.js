@@ -118,20 +118,20 @@ module.exports=async function handler(req,res,path){
    const row={name:clean(b.name,140),email,phone:clean(b.phone,40),role:b.role,accountType:b.role,status:isFarmer?"pending_kyc":"active",kycStatus:isFarmer?"pending":"not_required",isVerified:false,passwordHash:hashPassword(password),createdAt:new Date(),updatedAt:new Date()};
    if(!row.name||!row.phone)return send(res,400,{error:"Full name and phone number are required."});
    if(isFarmer){
-    row.farmName=clean(b.farmName,160);row.location=clean(b.location,200);row.farmSize=clean(b.farmSize,100);row.crops=clean(b.crops,1000);row.idType=clean(b.idType,60);row.idNumber=clean(b.idNumber,100);row.idDocumentUrl=clean(b.idDocumentUrl,2000);row.idDocumentData=typeof b.idDocumentData==="string"?b.idDocumentData:"";row.kycSubmittedAt=new Date();
-    if(!row.farmName||!row.location||!row.crops||!row.idType||!row.idNumber||!row.idDocumentData)return send(res,400,{error:"Complete farm and identity details and upload an identity image."});
+    row.farmName=clean(b.farmName,160);row.location=clean(b.location,200);row.farmSize=clean(b.farmSize,100);row.crops=clean(b.crops,1000);row.idType=clean(b.idType,60);row.idNumber=clean(b.idNumber,100);row.idDocumentUrl=clean(b.idDocumentUrl,2000);row.idDocumentData=typeof b.idDocumentData==="string"?b.idDocumentData:"";row.profileImageData=typeof b.profileImageData==="string"?b.profileImageData:"";row.kycSubmittedAt=new Date();
+    if(!row.farmName||!row.location||!row.crops||!row.idType||!row.idNumber||!row.idDocumentData||!row.profileImageData)return send(res,400,{error:"Complete farm details and upload both a face photo and identity image."});if(!/^data:image\/(jpeg|png|webp);base64,/.test(row.profileImageData))return send(res,400,{error:"Upload a JPG, PNG or WebP face photo."});const faceEncoded=row.profileImageData.split(",")[1]||"";if(Math.floor(faceEncoded.length*3/4)>300*1024)return send(res,413,{error:"Face photo must be 300 KB or smaller."});
      if(!/^data:image\/(jpeg|png|webp);base64,/.test(row.idDocumentData))return send(res,400,{error:"Upload a JPG, PNG or WebP identity image."});
      const encoded=row.idDocumentData.split(",")[1]||"";if(Math.floor(encoded.length*3/4)>600*1024)return send(res,413,{error:"Identity image must be 600 KB or smaller."});
    }
    const r=await users.insertOne(row);setCookie(res,userCookie,token({id:String(r.insertedId),email,role:b.role}));
-   const safe=out({_id:r.insertedId,...row});delete safe.passwordHash;delete safe.idDocumentData;delete safe.idDocumentUrl;delete safe.idNumber;return send(res,201,{ok:true,user:safe,message:isFarmer?"Account created. Your KYC is pending admin review.":"Account created successfully."});
+   const safe=out({_id:r.insertedId,...row});delete safe.passwordHash;delete safe.idDocumentData;delete safe.profileImageData;delete safe.idDocumentUrl;delete safe.idNumber;return send(res,201,{ok:true,user:safe,message:isFarmer?"Account created. Your KYC is pending admin review.":"Account created successfully."});
   }
   if(path==="auth/login"&&method==="POST"){
    const b=req.body||{},email=clean(b.email,254).toLowerCase(),user=await db.collection("users").findOne({email});
    if(!user||!checkPassword(String(b.password||""),user.passwordHash))return send(res,401,{error:"Invalid email or password."});
    if(user.status==="suspended"||user.status==="rejected")return send(res,403,{error:"This account is restricted. Contact HarvestLink support."});
    setCookie(res,userCookie,token({id:String(user._id),email,role:user.role}));
-   const safeUser=out(user);delete safeUser.idDocumentData;delete safeUser.idDocumentUrl;delete safeUser.idNumber;
+   const safeUser=out(user);delete safeUser.idDocumentData;delete safeUser.profileImageData;delete safeUser.idDocumentUrl;delete safeUser.idNumber;
    return send(res,200,{ok:true,user:safeUser,message:user.role==="farmer"&&user.kycStatus!=="approved"?"Signed in. Your farmer profile is awaiting KYC approval.":"Signed in successfully."});
   }
   if(path==="auth/session"&&method==="GET"){
@@ -187,7 +187,7 @@ module.exports=async function handler(req,res,path){
   const admin=readCookie(req,adminCookie);if(!admin||admin.role!=="admin")return send(res,401,{error:"Administrator sign-in required."});
   const adminSession=readCookie(req,adminCookie);if(!adminSession||adminSession.role!=="admin")return send(res,401,{error:"Administrator sign-in required."});
   const docMatch=path.match(/^admin\/users\/([^/]+)\/document$/);
-  if(docMatch&&method==="GET"){const u=await db.collection("users").findOne(idFilter(docMatch[1]),{projection:{idDocumentData:1,idDocumentUrl:1,idType:1,kycStatus:1,name:1}});if(!u)return send(res,404,{error:"User not found."});return send(res,200,{documentData:u.idDocumentData||null,documentUrl:u.idDocumentUrl||null,idType:u.idType||null,kycStatus:u.kycStatus||null,name:u.name||null});}
+  if(docMatch&&method==="GET"){const u=await db.collection("users").findOne(idFilter(docMatch[1]),{projection:{idDocumentData:1,idDocumentUrl:1,idType:1,kycStatus:1,name:1}});if(!u)return send(res,404,{error:"User not found."});return send(res,200,{documentData:u.idDocumentData||null,facePhotoData:(await db.collection("users").findOne(idFilter(docMatch[1]),{projection:{profileImageData:1}}))?.profileImageData||null,documentUrl:u.idDocumentUrl||null,idType:u.idType||null,kycStatus:u.kycStatus||null,name:u.name||null});}
   if(path==="admin/dashboard"&&method==="GET"){
    await seedMarketData(db);
    const [listings,users,orders,reports,requests,activity,filters,categories,subscriptions]=await Promise.all([
