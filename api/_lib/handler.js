@@ -54,13 +54,50 @@ module.exports=async function handler(req,res,path){
  try{
   db=(await dbClient()).db(dbName);
   if(path==="health"&&method==="GET"){await db.command({ping:1});return send(res,200,{status:"ok",database:dbName,mongo:"connected"});}
+
+  // Authenticated chunked uploads keep each request below Vercel's JSON body limit.
+  const mediaMatch=path.match(/^media\/([a-f0-9]{24})$/i);
+  if(path==="media/chunk"&&method==="POST"){
+   const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in before uploading media."});
+   if(session.role!=="farmer")return send(res,403,{error:"Only farmer accounts can upload listing media."});
+   const b=req.body||{},uploadId=clean(b.uploadId,80),index=Number(b.index),totalChunks=Number(b.totalChunks),size=Number(b.size),kind=clean(b.kind,20),mimeType=clean(b.mimeType,100),data=String(b.data||"");
+   if(!/^[a-zA-Z0-9-]{12,80}$/.test(uploadId)||!Number.isInteger(index)||index<0||!Number.isInteger(totalChunks)||totalChunks<1||totalChunks>8||index>=totalChunks)return send(res,400,{error:"Invalid media upload chunk."});
+   if(!["image","video"].includes(kind)||!(kind==="image"?/^image\/(jpeg|png|webp)$/i.test(mimeType):/^video\/(mp4|webm|quicktime)$/i.test(mimeType)))return send(res,400,{error:"Unsupported media format."});
+   if(size<1||size>(kind==="video"?5*1024*1024:300*1024))return send(res,413,{error:kind==="video"?"Video must be 5 MB or smaller.":"Each image must be 300 KB or smaller."});
+   if(!/^[A-Za-z0-9+/=]+$/.test(data)||data.length>2200000)return send(res,400,{error:"Invalid or oversized upload chunk."});
+   await db.collection("media_upload_chunks").updateOne({uploadId,userId:String(session.id),index},{$set:{uploadId,userId:String(session.id),index,totalChunks,size,kind,mimeType,filename:clean(b.filename,180),data,updatedAt:new Date(),expiresAt:new Date(Date.now()+60*60*1000)}},{upsert:true});
+   return send(res,200,{ok:true,index});
+  }
+  if(path==="media/finalize"&&method==="POST"){
+   const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in before uploading media."});
+   if(session.role!=="farmer")return send(res,403,{error:"Only farmer accounts can upload listing media."});
+   const b=req.body||{},uploadId=clean(b.uploadId,80),chunks=await db.collection("media_upload_chunks").find({uploadId,userId:String(session.id)}).sort({index:1}).toArray();
+   if(!chunks.length||chunks.length!==Number(b.totalChunks)||chunks.some((c,i)=>c.index!==i||c.totalChunks!==chunks.length))return send(res,400,{error:"Upload is incomplete. Please try again."});
+   const first=chunks[0],totalBytes=first.size;
+   if(chunks.some(c=>c.size!==totalBytes||c.kind!==first.kind||c.mimeType!==first.mimeType))return send(res,400,{error:"Upload chunks do not match."});
+   if(totalBytes<1||totalBytes>(first.kind==="video"?5*1024*1024:300*1024))return send(res,413,{error:"Media file exceeds the allowed size."});
+   const binary=Buffer.from(chunks.map(c=>c.data).join(""),"base64");
+   if(binary.length!==totalBytes)return send(res,400,{error:"Uploaded file size verification failed."});
+   const asset={ownerId:String(session.id),kind:first.kind,mimeType:first.mimeType,filename:first.filename,size:binary.length,data:binary.toString("base64"),createdAt:new Date()};
+   const inserted=await db.collection("media_assets").insertOne(asset);
+   await db.collection("media_upload_chunks").deleteMany({uploadId,userId:String(session.id)});
+   return send(res,201,{ok:true,id:String(inserted.insertedId),kind:asset.kind,size:asset.size});
+  }
+  if(mediaMatch&&method==="GET"){
+   const asset=await db.collection("media_assets").findOne({_id:new ObjectId(mediaMatch[1])});if(!asset)return send(res,404,{error:"Media not found."});
+   const userSession=readCookie(req,userCookie),adminSession=readCookie(req,adminCookie);
+   const publicUse=await db.collection("listings").findOne({status:"active",$or:[{imageMediaIds:mediaMatch[1]},{videoMediaId:mediaMatch[1]}]});
+   if(!publicUse&&String(userSession?.id||"")!==asset.ownerId&&adminSession?.role!=="admin")return send(res,403,{error:"Media is not public."});
+   res.setHeader("Content-Type",asset.mimeType||"application/octet-stream");res.setHeader("Content-Length",String(asset.size));res.setHeader("Cache-Control",publicUse?"public, max-age=300":"private, no-store");res.setHeader("X-Content-Type-Options","nosniff");
+   return res.status(200).send(Buffer.from(asset.data,"base64"));
+  }
   if(path==="filters"&&method==="GET"){await seedMarketData(db);const rows=await db.collection("filter_definitions").find({active:{$ne:false}}).sort({order:1,name:1}).toArray();return send(res,200,{filters:rows.map(out)});}
   if(path==="categories"&&method==="GET"){await seedMarketData(db);const rows=await db.collection("product_categories").find({active:{$ne:false}}).sort({order:1,name:1}).toArray();return send(res,200,{categories:rows.map(out)});}
   if(path==="listings"&&method==="GET"){
    const rows=await db.collection("listings").find({status:"active"}).sort({createdAt:-1}).limit(100).toArray();
    const verified=await db.collection("users").find({role:"farmer",status:"active",kycStatus:"approved",isVerified:true},{projection:{name:1,farmName:1}}).toArray();
    const names=new Set(verified.flatMap(u=>[u.name,u.farmName].filter(Boolean).map(n=>String(n).trim().toLowerCase())));
-   return send(res,200,{listings:rows.map(x=>({...out(x),isVerified:names.has(String(x.sellerName||"").trim().toLowerCase())}))});
+   return send(res,200,{listings:rows.map(x=>({...out(x),imageUrls:(x.imageMediaIds||[]).map(id=>"/api?path=media/"+id),videoUrl:x.videoMediaId?"/api?path=media/"+x.videoMediaId:null,isVerified:names.has(String(x.sellerName||"").trim().toLowerCase())}))});
   }
   if(path==="farmers"&&method==="GET"){
    const rows=await db.collection("users").find({role:"farmer",status:"active",kycStatus:"approved",isVerified:true},{projection:{name:1,farmName:1,location:1,crops:1,profileImageUrl:1,verifiedAt:1,createdAt:1}}).sort({verifiedAt:-1}).limit(100).toArray();
@@ -123,8 +160,8 @@ module.exports=async function handler(req,res,path){
    const user=await db.collection("users").findOne(idFilter(session.id));if(!user||user.kycStatus!=="approved"||user.isVerified!==true)return send(res,403,{error:"Your farmer KYC must be approved before submitting listings."});
    const sub=await db.collection("subscriptions").findOne({userId:String(user._id),status:"active",expiresAt:{$gt:new Date()}});
    if(!sub)return send(res,402,{error:"An active ₦5,000 monthly farmer subscription is required to submit listings."});
-   const b=req.body||{};if(!clean(b.name)||!clean(b.category)||!clean(b.location)||!Number.isFinite(Number(b.quantity))||Number(b.quantity)<=0)return send(res,400,{error:"Product, category, location and positive quantity are required."});
-   const attrs=b.attributes&&typeof b.attributes==="object"&&!Array.isArray(b.attributes)?Object.fromEntries(Object.entries(b.attributes).slice(0,50).map(([k,v])=>[clean(k,100),clean(v,200)])):{};const row={name:clean(b.name,160),category:clean(b.category,100),description:clean(b.description,4000),priceNgn:Math.max(0,Number(b.priceNgn||0)),unit:clean(b.unit||"kg",40),quantity:Number(b.quantity),location:clean(b.location,200),imageUrl:clean(b.imageUrl,2000),attributes:attrs,status:"pending_approval",sellerId:String(user._id),sellerName:clean(user.farmName||user.name,160),harvestDate:clean(b.harvestDate,30),createdAt:new Date(),updatedAt:new Date()};
+   const b=req.body||{};if(!clean(b.name)||!clean(b.category)||!clean(b.location)||!Number.isFinite(Number(b.quantity))||Number(b.quantity)<=0)return send(res,400,{error:"Product, category, location and positive quantity are required."});const imageMediaIds=Array.isArray(b.imageMediaIds)?[...new Set(b.imageMediaIds.map(x=>clean(x,24)).filter(x=>/^[a-f0-9]{24}$/i.test(x)))].slice(0,5):[];const videoMediaId=/^[a-f0-9]{24}$/i.test(String(b.videoMediaId||""))?String(b.videoMediaId):"";if(imageMediaIds.length<1||!videoMediaId)return send(res,400,{error:"Upload at least one product image and a product video (maximum 1 minute, 5 MB) showing your face."});const mediaIds=[...imageMediaIds,videoMediaId].map(x=>new ObjectId(x));const ownedMedia=await db.collection("media_assets").find({ownerId:String(user._id),_id:{$in:mediaIds}}).toArray();if(ownedMedia.length!==mediaIds.length||imageMediaIds.some(id=>!ownedMedia.some(m=>String(m._id)===id&&m.kind==="image"&&m.size<=300*1024))||!ownedMedia.some(m=>String(m._id)===videoMediaId&&m.kind==="video"&&m.size<=5*1024*1024))return send(res,400,{error:"Selected media is invalid or does not belong to your account."});
+   const attrs=b.attributes&&typeof b.attributes==="object"&&!Array.isArray(b.attributes)?Object.fromEntries(Object.entries(b.attributes).slice(0,50).map(([k,v])=>[clean(k,100),clean(v,200)])):{};const row={name:clean(b.name,160),category:clean(b.category,100),description:clean(b.description,4000),priceNgn:Math.max(0,Number(b.priceNgn||0)),unit:clean(b.unit||"kg",40),quantity:Number(b.quantity),location:clean(b.location,200),imageUrl:"/api?path=media/"+imageMediaIds[0],imageMediaIds,videoMediaId,attributes:attrs,status:"pending_approval",sellerId:String(user._id),sellerName:clean(user.farmName||user.name,160),harvestDate:clean(b.harvestDate,30),createdAt:new Date(),updatedAt:new Date()};
    const r=await db.collection("listings").insertOne(row);return send(res,201,{ok:true,listing:out({_id:r.insertedId,...row}),message:"Listing submitted for administrator approval."});
   }
   if(path==="subscription/initialize"&&method==="POST"){
