@@ -26,6 +26,8 @@ Set these for Production, Preview and Development as appropriate:
 - `ADMIN_SESSION_SECRET` — long random signing secret
 - `PAYSTACK_SECRET_KEY` — Paystack secret key, required to accept subscription payments
 - `APP_URL` — canonical public URL, e.g. `https://harvestlink-nigeria.vercel.app`
+- `RESEND_API_KEY` — Resend API key, required to send account password-recovery emails
+- `RESEND_FROM` — optional verified sender, e.g. `HarvestLink Nigeria <accounts@yourdomain.ng>`; the sender must be permitted by your Resend account
 
 Never put database credentials, admin passwords, or payment-provider secret keys in browser JavaScript, GitHub files, or public assets. See `docs/MONGODB_SETUP.md` and `docs/ADMIN_SETUP.md`.
 
@@ -33,7 +35,8 @@ Never put database credentials, admin passwords, or payment-provider secret keys
 - Public produce discovery page with search, category, availability, location, price, quantity and verified-farmer filters
 - Administrator-managed filter definitions, nested subfilters and product categories stored in MongoDB
 - Default product classes and search filters are seeded once on first marketplace access
-- Farmer and buyer registration and sign-in
+- Farmer and buyer registration and sign-in, signed-in password changes, and email-based password recovery with single-use 30-minute reset tokens
+- Administrator password changes and primary-admin-managed sub-admin creation, deactivation/reactivation and password resets
 - Farmer KYC identity image upload (JPG, PNG or WebP, maximum 600 KB); identity documents are served only through an authenticated administrator endpoint
 - Farmer dashboard with listing submission, KYC state, subscription status and listing/sales statistics
 - Produce submitted by farmers remains pending until an administrator approves it; rejected listings are deleted
@@ -47,7 +50,7 @@ Never put database credentials, admin passwords, or payment-provider secret keys
 - Add `PAYSTACK_SECRET_KEY` in Vercel to activate subscription checkout. Until it is configured, the subscription endpoint intentionally returns a configuration error.
 - Configure MongoDB Atlas Network Access to permit Vercel connections, using a restricted allowlist strategy appropriate for your setup.
 - Test farmer KYC approval, subscription payment, listing approval/rejection, buyer request outcomes, backups and access control in a non-production test account before onboarding real users.
-- Add rate limiting, password reset/email verification, operational monitoring and formal KYC retention/consent procedures before a wider public launch.
+- Configure and test Resend password-recovery email delivery (`RESEND_API_KEY`, `APP_URL`, and a valid `RESEND_FROM`) before relying on forgotten-password recovery. Add rate limiting, email verification, operational monitoring and formal KYC retention/consent procedures before a wider public launch.
 - Current produce photos use farmer-provided image URLs; a managed image storage service is not configured.
 
 ## Local development
