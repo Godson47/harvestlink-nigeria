@@ -175,8 +175,8 @@ module.exports=async function handler(req,res,path){
    const activeSubs=await db.collection("subscriptions").find({status:"active",expiresAt:{$gt:new Date()}}).toArray();const paidIds=[...new Set(activeSubs.map(x=>String(x.userId)))];
    const rows=await db.collection("listings").find({status:"active",sellerId:{$in:paidIds}}).sort({createdAt:-1}).limit(100).toArray();
    const verified=await db.collection("users").find({role:"farmer",status:"active",kycStatus:"approved",isVerified:true,_id:{$in:paidIds.filter(x=>ObjectId.isValid(x)).map(x=>new ObjectId(x))}},{projection:{name:1,farmName:1,storeId:1}}).toArray();
-   const names=new Set(verified.flatMap(u=>[u.name,u.farmName].filter(Boolean).map(n=>String(n).trim().toLowerCase())));
-   return send(res,200,{listings:rows.map(x=>({...out(x),imageUrls:(x.imageMediaIds||[]).map(id=>"/api?path=media/"+id),videoUrl:x.videoMediaId?"/api?path=media/"+x.videoMediaId:null,isVerified:names.has(String(x.sellerName||"").trim().toLowerCase())}))});
+   const names=new Set(verified.flatMap(u=>[u.name,u.farmName].filter(Boolean).map(n=>String(n).trim().toLowerCase())));const storeIds=new Map(verified.flatMap(u=>[u.name,u.farmName].filter(Boolean).map(n=>[String(n).trim().toLowerCase(),u.storeId||""])));
+   return send(res,200,{listings:rows.map(x=>({...out(x),storeId:storeIds.get(String(x.sellerName||"").trim().toLowerCase())||"",imageUrls:(x.imageMediaIds||[]).map(id=>"/api?path=media/"+id),videoUrl:x.videoMediaId?"/api?path=media/"+x.videoMediaId:null,isVerified:names.has(String(x.sellerName||"").trim().toLowerCase())}))});
   }
   if(path==="farmers"&&method==="GET"){
    const activeSubs=await db.collection("subscriptions").find({status:"active",expiresAt:{$gt:new Date()}}).toArray();const paidIds=[...new Set(activeSubs.map(x=>String(x.userId)))].filter(ObjectId.isValid).map(x=>new ObjectId(x));
@@ -258,7 +258,7 @@ module.exports=async function handler(req,res,path){
   if(path==="subscription/initialize"&&method==="POST"){
    const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in first."});if(session.role!=="farmer")return send(res,403,{error:"Farmer accounts only."});
    if(!process.env.PAYSTACK_SECRET_KEY)return send(res,503,{error:"Subscription payments are not configured. Add PAYSTACK_SECRET_KEY in Vercel."});
-   const user=await db.collection("users").findOne(idFilter(session.id));if(!user||user.kycStatus!=="approved")return send(res,403,{error:"Your KYC must be approved before subscribing."});
+   const user=await db.collection("users").findOne(idFilter(session.id));if(!user||user.kycStatus!=="approved"||user.isVerified!==true)return send(res,403,{error:"Your farmer verification must be approved before subscribing."});const approvedListing=await db.collection("listings").findOne({sellerId:String(user._id),status:"active"});if(!approvedListing)return send(res,403,{error:"Submit your produce and wait for at least one product listing to be approved before subscribing."});
    const reference="HL-"+String(user._id)+"-"+Date.now();
    const response=await fetch("https://api.paystack.co/transaction/initialize",{method:"POST",headers:{"Authorization":"Bearer "+process.env.PAYSTACK_SECRET_KEY,"Content-Type":"application/json"},body:JSON.stringify({email:user.email,amount:500000,currency:"NGN",reference,callback_url:(process.env.APP_URL||"https://harvestlink-nigeria.vercel.app")+"/?subscription=verify&reference="+encodeURIComponent(reference),metadata:{userId:String(user._id),purpose:"farmer_monthly_subscription"}})});
    const result=await response.json();if(!response.ok||!result.status)return send(res,502,{error:result.message||"Could not start subscription payment."});
