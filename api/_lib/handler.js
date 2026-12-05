@@ -76,7 +76,7 @@ module.exports=async function handler(req,res,path){
    const first=chunks[0],totalBytes=first.size;
    if(chunks.some(c=>c.size!==totalBytes||c.kind!==first.kind||c.mimeType!==first.mimeType))return send(res,400,{error:"Upload chunks do not match."});
    if(totalBytes<1||totalBytes>(first.kind==="video"?5*1024*1024:300*1024))return send(res,413,{error:"Media file exceeds the allowed size."});
-   const binary=Buffer.from(chunks.map(c=>c.data).join(""),"base64");
+   const binary=Buffer.concat(chunks.map(c=>Buffer.from(c.data,"base64")));
    if(binary.length!==totalBytes)return send(res,400,{error:"Uploaded file size verification failed."});
    const asset={ownerId:String(session.id),kind:first.kind,mimeType:first.mimeType,filename:first.filename,size:binary.length,data:binary.toString("base64"),createdAt:new Date()};
    const inserted=await db.collection("media_assets").insertOne(asset);
