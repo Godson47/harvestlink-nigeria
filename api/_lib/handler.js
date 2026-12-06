@@ -65,7 +65,7 @@ module.exports=async function handler(req,res,path){
   db=(await dbClient()).db(dbName);
   if(path==="health"&&method==="GET"){await db.command({ping:1});return send(res,200,{status:"ok",mongo:"connected"});}
   if(method==="POST"){
-   const b=req.body||{},email=clean(b.email,254).toLowerCase();let config=null,identity=email||"anonymous";
+   const b=req.body||{},email=clean(b.email,254).toLowerCase();let config=null,identity=email||"anonymous";if(path==="media/chunk"||path==="media/finalize"){const uploadSession=readCookie(req,userCookie);identity=uploadSession?String(uploadSession.id):identity;}
    if(path==="auth/login")config={action:"user-login",limit:10,window:15*60*1000};
    else if(path==="auth/register")config={action:"user-register",limit:8,window:60*60*1000};
    else if(path==="auth/forgot-password")config={action:"password-reset",limit:4,window:60*60*1000};
@@ -95,7 +95,7 @@ module.exports=async function handler(req,res,path){
       else mailOk=true;
      }
     }catch(mailError){console.error("Password reset email delivery failed",mailError?.message||mailError);}
-    if(!mailOk)return send(res,502,{error:"We could not send the reset email. Check the email provider configuration and try again."});
+    if(!mailOk)console.error("Password recovery delivery failed; response kept generic to prevent account enumeration.");
    }
    return send(res,200,{ok:true,message:"If an account exists for that email, password reset instructions have been sent."});
   }
