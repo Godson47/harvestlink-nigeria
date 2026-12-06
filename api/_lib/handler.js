@@ -209,8 +209,9 @@ module.exports=async function handler(req,res,path){
    return send(res,200,{listings:rows.map(x=>({...out(x),storeId:storeIds.get(String(x.sellerName||"").trim().toLowerCase())||"",imageUrls:(x.imageMediaIds||[]).map(id=>"/api?path=media/"+id),videoUrl:x.videoMediaId?"/api?path=media/"+x.videoMediaId:null,isVerified:names.has(String(x.sellerName||"").trim().toLowerCase())}))});
   }
   if(path==="farmers"&&method==="GET"){
-   const activeSubs=await db.collection("subscriptions").find({status:"active",expiresAt:{$gt:new Date()}}).toArray();const paidIds=[...new Set(activeSubs.map(x=>String(x.userId)))].filter(ObjectId.isValid).map(x=>new ObjectId(x));
-   const rows=await db.collection("users").find({role:"farmer",status:"active",kycStatus:"approved",isVerified:true,_id:{$in:paidIds}},{projection:{name:1,farmName:1,storeId:1,address:1,landmark:1,city:1,lga:1,state:1,country:1,pincode:1,location:1,crops:1,profileImageUrl:1,verifiedAt:1,createdAt:1}}).sort({verifiedAt:-1}).limit(100).toArray();
+   // The public verified-farmer directory is based on approved KYC and active accounts.
+   // Subscription requirements remain enforced separately for listings and store access.
+   const rows=await db.collection("users").find({role:"farmer",status:"active",kycStatus:"approved",isVerified:true},{projection:{name:1,farmName:1,storeId:1,address:1,landmark:1,city:1,lga:1,state:1,country:1,pincode:1,location:1,crops:1,profileImageUrl:1,verifiedAt:1,createdAt:1}}).sort({verifiedAt:-1}).limit(100).toArray();
    return send(res,200,{farmers:rows.map(out)});
   }
   if(path.startsWith("store/")&&method==="GET"){
