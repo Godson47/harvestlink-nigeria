@@ -13,6 +13,14 @@ function readCookie(req,name){const v=(req.headers.cookie||"").split(";").map(x=
 function setCookie(res,name,value,maxAge=28800){res.setHeader("Set-Cookie",name+"="+encodeURIComponent(value)+"; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age="+maxAge);}
 function clearCookie(res,name){setCookie(res,name,"",0);}
 async function audit(db,actor,action,entity,id,details={}){await db.collection("admin_audit_logs").insertOne({actorEmail:actor,action,entity,entityId:String(id||""),details,createdAt:new Date()});}
+async function rateLimited(db,req,action,identity,limit,windowMs){
+ const now=new Date(),since=new Date(now.getTime()-windowMs),forwarded=String(req.headers["x-real-ip"]||req.headers["x-forwarded-for"]||"").split(",")[0].trim();
+ const ip=clean(forwarded||"unknown",100),who=clean(identity||"unknown",254).toLowerCase(),events=db.collection("security_rate_events");
+ const [ipCount,whoCount]=await Promise.all([events.countDocuments({action,ip,createdAt:{$gte:since}}),events.countDocuments({action,identity:who,createdAt:{$gte:since}})]);
+ await events.insertOne({action,ip,identity:who,createdAt:now});
+ if(Math.random()<0.03)await events.deleteMany({createdAt:{$lt:new Date(now.getTime()-24*60*60*1000)}});
+ return ipCount>=limit||whoCount>=limit;
+}
 function hashPassword(password,salt=crypto.randomBytes(16).toString("hex")){const hash=crypto.scryptSync(password,salt,64).toString("hex");return salt+":"+hash;}
 function checkPassword(password,stored){if(!stored||!stored.includes(":"))return false;const [salt,hash]=stored.split(":");const candidate=crypto.scryptSync(password,salt,64);const actual=Buffer.from(hash,"hex");return candidate.length===actual.length&&crypto.timingSafeEqual(candidate,actual);}
 function clean(v,max=250){return String(v??"").trim().slice(0,max);}
@@ -43,7 +51,7 @@ module.exports=async function handler(req,res,path){
  if(path==="admin/login"&&method==="POST"){
   if(!process.env.ADMIN_SESSION_SECRET)return send(res,503,{error:"Admin sessions are not configured. Check ADMIN_SESSION_SECRET in Vercel."});
   const b=req.body||{},email=clean(b.email,254).toLowerCase(),password=String(b.password||"");let matched=null;
-  if(process.env.MONGODB_URI){try{matched=await (await dbClient()).db(dbName).collection("admin_accounts").findOne({email,active:{$ne:false}})}catch(e){console.error("Admin account lookup failed",e)}}
+  if(process.env.MONGODB_URI){try{const adminDb=(await dbClient()).db(dbName);if(await rateLimited(adminDb,req,"admin-login",email,8,15*60*1000))return send(res,429,{error:"Too many sign-in attempts. Please wait 15 minutes and try again."});matched=await adminDb.collection("admin_accounts").findOne({email,active:{$ne:false}})}catch(e){console.error("Admin account lookup failed",e)}}
   let valid=matched?checkPassword(password,matched.passwordHash):false;
   if(!matched&&process.env.ADMIN_EMAIL&&process.env.ADMIN_PASSWORD){const expected=clean(process.env.ADMIN_EMAIL,254).toLowerCase(),ea=Buffer.from(email),eb=Buffer.from(expected),pa=Buffer.from(password),pb=Buffer.from(String(process.env.ADMIN_PASSWORD));valid=ea.length===eb.length&&crypto.timingSafeEqual(ea,eb)&&pa.length===pb.length&&crypto.timingSafeEqual(pa,pb)}
   if(!valid)return send(res,401,{error:"Invalid email or password."});
@@ -55,7 +63,17 @@ module.exports=async function handler(req,res,path){
  let db;
  try{
   db=(await dbClient()).db(dbName);
-  if(path==="health"&&method==="GET"){await db.command({ping:1});return send(res,200,{status:"ok",database:dbName,mongo:"connected"});}
+  if(path==="health"&&method==="GET"){await db.command({ping:1});return send(res,200,{status:"ok",mongo:"connected"});}
+  if(method==="POST"){
+   const b=req.body||{},email=clean(b.email,254).toLowerCase();let config=null,identity=email||"anonymous";if(path==="media/chunk"||path==="media/finalize"){const uploadSession=readCookie(req,userCookie);identity=uploadSession?String(uploadSession.id):identity;}
+   if(path==="auth/login")config={action:"user-login",limit:10,window:15*60*1000};
+   else if(path==="auth/register")config={action:"user-register",limit:8,window:60*60*1000};
+   else if(path==="auth/forgot-password")config={action:"password-reset",limit:4,window:60*60*1000};
+   else if(path==="auth/reset-password")config={action:"password-reset-confirm",limit:8,window:60*60*1000};
+   else if(path==="media/chunk"||path==="media/finalize")config={action:"media-upload",limit:40,window:60*1000};
+   else if(path==="subscription/initialize")config={action:"subscription-init",limit:5,window:60*60*1000};
+   if(config&&await rateLimited(db,req,config.action,identity,config.limit,config.window))return send(res,429,{error:"Too many requests. Please wait and try again."});
+  }
   if(path==="auth/forgot-password"&&method==="POST"){
    const b=req.body||{},email=clean(b.email,254).toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return send(res,400,{error:"Enter a valid email address."});
    const smtpConfigured=Boolean(process.env.SMTP_USER&&process.env.SMTP_PASS);const resendConfigured=Boolean(process.env.RESEND_API_KEY);if((!smtpConfigured&&!resendConfigured)||!process.env.APP_URL)return send(res,503,{error:"Password recovery email is not configured. Add SMTP_USER and SMTP_PASS (Gmail App Password) or RESEND_API_KEY, plus APP_URL, in Vercel."});
@@ -77,7 +95,7 @@ module.exports=async function handler(req,res,path){
       else mailOk=true;
      }
     }catch(mailError){console.error("Password reset email delivery failed",mailError?.message||mailError);}
-    if(!mailOk)return send(res,502,{error:"We could not send the reset email. Check the email provider configuration and try again."});
+    if(!mailOk)console.error("Password recovery delivery failed; response kept generic to prevent account enumeration.");
    }
    return send(res,200,{ok:true,message:"If an account exists for that email, password reset instructions have been sent."});
   }
@@ -104,7 +122,10 @@ module.exports=async function handler(req,res,path){
    if(!["image","video"].includes(kind)||!(kind==="image"?/^image\/(jpeg|png|webp)$/i.test(mimeType):/^video\/(mp4|webm|quicktime)$/i.test(mimeType)))return send(res,400,{error:"Unsupported media format."});
    if(size<1||size>(kind==="video"?5*1024*1024:300*1024))return send(res,413,{error:kind==="video"?"Video must be 5 MB or smaller.":"Each image must be 300 KB or smaller."});
    if(!/^[A-Za-z0-9+/=]+$/.test(data)||data.length>2200000)return send(res,400,{error:"Invalid or oversized upload chunk."});
-   await db.collection("media_upload_chunks").updateOne({uploadId,userId:String(session.id),index},{$set:{uploadId,userId:String(session.id),index,totalChunks,size,kind,mimeType,filename:clean(b.filename,180),data,updatedAt:new Date(),expiresAt:new Date(Date.now()+60*60*1000)}},{upsert:true});
+   const userId=String(session.id),activeChunks=await db.collection("media_upload_chunks").find({userId,expiresAt:{$gt:new Date()}},{projection:{uploadId:1,size:1}}).toArray();
+   const activeUploads=new Set(activeChunks.map(x=>x.uploadId));if(!activeUploads.has(uploadId)&&activeUploads.size>=10)return send(res,429,{error:"You have too many unfinished uploads. Finish or retry an existing upload first."});
+   const sizes=new Map();for(const c of activeChunks)if(!sizes.has(c.uploadId))sizes.set(c.uploadId,Number(c.size)||0);const activeBytes=[...sizes.values()].reduce((n,x)=>n+x,0);if(!activeUploads.has(uploadId)&&activeBytes+size>30*1024*1024)return send(res,429,{error:"Your temporary upload quota is full. Finish an upload and try again."});
+   await db.collection("media_upload_chunks").updateOne({uploadId,userId,index},{$set:{uploadId,userId,index,totalChunks,size,kind,mimeType,filename:clean(b.filename,180),data,updatedAt:new Date(),expiresAt:new Date(Date.now()+60*60*1000)}},{upsert:true});
    return send(res,200,{ok:true,index});
   }
   if(path==="media/finalize"&&method==="POST"){
@@ -184,7 +205,9 @@ module.exports=async function handler(req,res,path){
    return send(res,200,{farmers:rows.map(out)});
   }
   if(path.startsWith("store/")&&method==="GET"){
-   const storeId=clean(path.slice(6),40).toUpperCase();const farmer=await db.collection("users").findOne({storeId,role:"farmer",status:"active",kycStatus:"approved",isVerified:true});if(!farmer)return send(res,404,{error:"Verified farmer store not found."});const sub=await db.collection("subscriptions").findOne({userId:String(farmer._id),status:"active",expiresAt:{$gt:new Date()}});if(!sub)return send(res,404,{error:"This store is not currently open."});const listings=await db.collection("listings").find({sellerId:String(farmer._id),status:"active"}).sort({createdAt:-1}).limit(200).toArray();const safe=out(farmer);delete safe.passwordHash;delete safe.idDocumentData;delete safe.profileImageData;return send(res,200,{farmer:safe,listings:listings.map(x=>({...out(x),imageUrls:(x.imageMediaIds||[]).map(id=>"/api?path=media/"+id),videoUrl:x.videoMediaId?"/api?path=media/"+x.videoMediaId:null,isVerified:true}))});
+   const storeId=clean(path.slice(6),40).toUpperCase();const farmer=await db.collection("users").findOne({storeId,role:"farmer",status:"active",kycStatus:"approved",isVerified:true});if(!farmer)return send(res,404,{error:"Verified farmer store not found."});const sub=await db.collection("subscriptions").findOne({userId:String(farmer._id),status:"active",expiresAt:{$gt:new Date()}});if(!sub)return send(res,404,{error:"This store is not currently open."});const listings=await db.collection("listings").find({sellerId:String(farmer._id),status:"active"}).sort({createdAt:-1}).limit(200).toArray();
+   const publicFarmer={id:String(farmer._id),name:farmer.name||"",farmName:farmer.farmName||"",storeId:farmer.storeId||"",address:farmer.address||"",landmark:farmer.landmark||"",city:farmer.city||"",lga:farmer.lga||"",state:farmer.state||"",country:farmer.country||"",location:farmer.location||"",crops:farmer.crops||"",profileImageUrl:farmer.profileImageUrl||"",verifiedAt:farmer.verifiedAt||null,createdAt:farmer.createdAt||null};
+   return send(res,200,{farmer:publicFarmer,listings:listings.map(x=>({...out(x),imageUrls:(x.imageMediaIds||[]).map(id=>"/api?path=media/"+id),videoUrl:x.videoMediaId?"/api?path=media/"+x.videoMediaId:null,isVerified:true}))});
   }
   if(path==="farmer/certificate"&&method==="GET"){
    const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in first."});if(session.role!=="farmer")return send(res,403,{error:"Farmer accounts only."});const farmer=await db.collection("users").findOne(idFilter(session.id));if(!farmer||farmer.kycStatus!=="approved"||farmer.isVerified!==true||!farmer.storeId)return send(res,403,{error:"Your certificate becomes available after administrator approval."});
@@ -292,11 +315,16 @@ module.exports=async function handler(req,res,path){
   if(path==="subscription/verify"&&method==="POST"){
    const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in to verify payment."});if(!process.env.PAYSTACK_SECRET_KEY)return send(res,503,{error:"Subscription payments are not configured."});
    const reference=clean((req.body||{}).reference,180);if(!reference)return send(res,400,{error:"Payment reference is required."});
-   const check=await fetch("https://api.paystack.co/transaction/verify/"+encodeURIComponent(reference),{headers:{"Authorization":"Bearer "+process.env.PAYSTACK_SECRET_KEY}});
-   const result=await check.json();if(!check.ok||!result.status||result.data.status!=="success"||Number(result.data.amount)!==500000)return send(res,402,{error:"Payment has not been confirmed."});
    const sub=await db.collection("subscriptions").findOne({reference,userId:String(session.id)});if(!sub)return send(res,404,{error:"Subscription reference not found for this account."});
-   const expiresAt=new Date(Date.now()+30*24*60*60*1000);await db.collection("subscriptions").updateOne({_id:sub._id},{$set:{status:"active",paidAt:new Date(),expiresAt,paymentChannel:result.data.channel}});
-   await db.collection("payment_transactions").updateOne({reference},{$set:{userId:String(session.id),amountNgn:5000,status:"success",provider:"paystack",verifiedAt:new Date()}},{upsert:true});
+   if(sub.status==="active"&&sub.expiresAt)return send(res,200,{ok:true,expiresAt:sub.expiresAt,message:"This payment has already been applied."});
+   if(sub.status!=="pending")return send(res,409,{error:"This subscription payment is no longer pending."});
+   const check=await fetch("https://api.paystack.co/transaction/verify/"+encodeURIComponent(reference),{headers:{"Authorization":"Bearer "+process.env.PAYSTACK_SECRET_KEY}});
+   const result=await check.json(),payment=result&&result.data;
+   if(!check.ok||!result.status||!payment||payment.status!=="success"||payment.reference!==reference||Number(payment.amount)!==500000||String(payment.currency||"").toUpperCase()!=="NGN"||(payment.metadata&&payment.metadata.userId&&String(payment.metadata.userId)!==String(session.id)))return send(res,402,{error:"Payment has not been confirmed for this subscription."});
+   const expiresAt=new Date(Date.now()+30*24*60*60*1000),now=new Date();
+   const applied=await db.collection("subscriptions").updateOne({_id:sub._id,status:"pending"},{$set:{status:"active",paidAt:now,expiresAt,paymentChannel:payment.channel,verifiedReference:reference}});
+   if(!applied.matchedCount){const current=await db.collection("subscriptions").findOne({_id:sub._id,userId:String(session.id)});if(current&&current.status==="active"&&current.expiresAt)return send(res,200,{ok:true,expiresAt:current.expiresAt,message:"This payment has already been applied."});return send(res,409,{error:"This payment is already being processed. Refresh your subscription status."});}
+   await db.collection("payment_transactions").updateOne({reference},{$setOnInsert:{reference,userId:String(session.id),amountNgn:5000,status:"success",provider:"paystack",verifiedAt:now,paymentChannel:payment.channel}},{upsert:true});
    return send(res,200,{ok:true,expiresAt,message:"Subscription activated for 30 days."});
   }
   const admin=readCookie(req,adminCookie);if(!admin||admin.role!=="admin")return send(res,401,{error:"Administrator sign-in required."});
