@@ -1,6 +1,14 @@
 const { MongoClient, ObjectId } = require("mongodb");
 const crypto = require("crypto");
 let clientPromise;
+let securityIndexesPromise;
+async function ensureSecurityIndexes(db){
+ if(!securityIndexesPromise)securityIndexesPromise=Promise.all([
+  db.collection("media_upload_chunks").createIndex({expiresAt:1},{expireAfterSeconds:0,name:"media_upload_chunks_expiry_ttl"}),
+  db.collection("security_rate_events").createIndex({createdAt:1},{expireAfterSeconds:86400,name:"security_rate_events_ttl"})
+ ]).catch(e=>{console.error("Security TTL index setup failed",e?.message||e);securityIndexesPromise=null;});
+ return securityIndexesPromise;
+}
 function dbClient(){ if(!clientPromise){clientPromise=new MongoClient(process.env.MONGODB_URI,{maxPoolSize:8,serverSelectionTimeoutMS:10000}).connect();} return clientPromise; }
 const dbName=process.env.MONGODB_DB||"harvestlink";
 const adminCookie="hl_admin", userCookie="hl_user";
@@ -63,6 +71,7 @@ module.exports=async function handler(req,res,path){
  let db;
  try{
   db=(await dbClient()).db(dbName);
+  await ensureSecurityIndexes(db);
   if(path==="health"&&method==="GET"){await db.command({ping:1});return send(res,200,{status:"ok",mongo:"connected"});}
   if(method==="POST"){
    const b=req.body||{},email=clean(b.email,254).toLowerCase();let config=null,identity=email||"anonymous";if(path==="media/chunk"||path==="media/finalize"){const uploadSession=readCookie(req,userCookie);identity=uploadSession?String(uploadSession.id):identity;}
@@ -320,7 +329,7 @@ module.exports=async function handler(req,res,path){
    if(sub.status!=="pending")return send(res,409,{error:"This subscription payment is no longer pending."});
    const check=await fetch("https://api.paystack.co/transaction/verify/"+encodeURIComponent(reference),{headers:{"Authorization":"Bearer "+process.env.PAYSTACK_SECRET_KEY}});
    const result=await check.json(),payment=result&&result.data;
-   if(!check.ok||!result.status||!payment||payment.status!=="success"||payment.reference!==reference||Number(payment.amount)!==500000||String(payment.currency||"").toUpperCase()!=="NGN"||(payment.metadata&&payment.metadata.userId&&String(payment.metadata.userId)!==String(session.id)))return send(res,402,{error:"Payment has not been confirmed for this subscription."});
+   if(!check.ok||!result.status||!payment||payment.status!=="success"||payment.reference!==reference||Number(payment.amount)!==500000||String(payment.currency||"").toUpperCase()!=="NGN"||String(payment.metadata&&payment.metadata.userId||"")!==String(session.id))return send(res,402,{error:"Payment has not been confirmed for this subscription."});
    const expiresAt=new Date(Date.now()+30*24*60*60*1000),now=new Date();
    const applied=await db.collection("subscriptions").updateOne({_id:sub._id,status:"pending"},{$set:{status:"active",paidAt:now,expiresAt,paymentChannel:payment.channel,verifiedReference:reference}});
    if(!applied.matchedCount){const current=await db.collection("subscriptions").findOne({_id:sub._id,userId:String(session.id)});if(current&&current.status==="active"&&current.expiresAt)return send(res,200,{ok:true,expiresAt:current.expiresAt,message:"This payment has already been applied."});return send(res,409,{error:"This payment is already being processed. Refresh your subscription status."});}
