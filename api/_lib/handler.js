@@ -253,18 +253,16 @@ module.exports=async function handler(req,res,path){
    stream+="0.12 0.35 0.13 rg BT /F2 20 Tf 126 759 Td (HarvestLink) Tj ET ";
    stream+="0.12 0.35 0.13 rg BT /F2 7 Tf 164 741 Td (N  I  G  E  R  I  A) Tj ET ";
    stream+="0.12 0.35 0.13 RG 0.8 w 126 735 m 151 735 l S 0.12 0.35 0.13 RG 0.8 w 286 735 m 311 735 l S ";
-   // Authentic-looking office seal: double circular border, stars, centered sprout and issuance date; transparent paper underneath.
-   stream+="0 0 0 RG 2.3 w 465 209 m 420 209 384 245 384 290 c 384 335 420 371 465 371 c 510 371 546 335 546 290 c 546 245 510 209 465 209 c S ";
-   stream+="0 0 0 RG 1.1 w 465 218 m 425 218 393 250 393 290 c 393 330 425 362 465 362 c 505 362 537 330 537 290 c 537 250 505 218 465 218 c S ";
-   stream+="BT /F2 9 Tf 424 337 Td (HARVESTLINK) Tj ET ";
-   stream+="BT /F2 7 Tf 423 237 Td (OFFICIAL STAMP) Tj ET ";
-   stream+="BT /F2 8 Tf 414 268 Td (ISSUED "+escPdf(issueDate)+") Tj ET ";
-   stream+="BT /F2 13 Tf 405 291 Td (*) Tj ET BT /F2 13 Tf 516 291 Td (*) Tj ET ";
-   stream+="0 0 0 rg 461 280 m 443 285 439 300 445 311 c 458 309 463 297 461 280 c f ";
-   stream+="0 0 0 rg 469 280 m 470 298 484 311 497 310 c 497 296 486 284 469 280 c f ";
-   stream+="0 0 0 RG 1.8 w 465 275 m 465 303 l S ";
-   // Slightly irregular micro-marks create an ink-impression character without reducing legibility.
-   stream+="0 0 0 RG 0.6 w 408 319 m 412 321 l S 0 0 0 RG 0.6 w 519 318 m 522 316 l S 0 0 0 RG 0.6 w 415 251 m 418 249 l S 0 0 0 RG 0.6 w 512 250 m 515 252 l S ";
+   // Compact blue office-ink seal: smaller double rings with a generous gap, no flower/sprout emblem.
+   // Blue-only stamp ink; no filled background so the paper remains visible through the seal.
+   stream+="q 0.04 0.20 0.62 RG 2.2 w 475 244 m 443 244 418 269 418 301 c 418 333 443 358 475 358 c 507 358 532 333 532 301 c 532 269 507 244 475 244 c S Q ";
+   stream+="q 0.04 0.20 0.62 RG 1.35 w 475 256 m 450 256 430 276 430 301 c 430 326 450 346 475 346 c 500 346 520 326 520 301 c 520 276 500 256 475 256 c S Q ";
+   stream+="q 0.04 0.20 0.62 rg BT /F2 8 Tf 440 329 Td (HARVESTLINK) Tj ET Q ";
+   stream+="q 0.04 0.20 0.62 rg BT /F2 7 Tf 439 269 Td (OFFICIAL STAMP) Tj ET Q ";
+   stream+="q 0.04 0.20 0.62 rg BT /F2 7 Tf 437 297 Td (ISSUED "+escPdf(issueDate)+") Tj ET Q ";
+   stream+="q 0.04 0.20 0.62 rg BT /F2 10 Tf 434 311 Td (*) Tj ET BT /F2 10 Tf 509 311 Td (*) Tj ET Q ";
+   // Subtle broken ink-edge marks mimic a real rubber stamp impression without obscuring text.
+   stream+="q 0.04 0.20 0.62 RG 0.45 w 425 322 m 428 324 l S 0.04 0.20 0.62 RG 0.5 w 522 319 m 525 317 l S 0.04 0.20 0.62 RG 0.45 w 431 275 m 434 273 l S 0.04 0.20 0.62 RG 0.5 w 516 276 m 519 278 l S Q ";
    stream+="0 0 0 RG 1 w 42 135 m 552 135 l S ";
    for(const line of lines)stream+="BT /"+line.font+" "+line.size+" Tf "+line.x+" "+line.y+" Td ("+escPdf(line.txt)+") Tj ET ";
    const objects=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>","<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> >> /Contents 5 0 R >>","<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>","<< /Length "+Buffer.byteLength(stream,"binary")+" >>\nstream\n"+stream+"\nendstream","<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >>"];let pdf="%PDF-1.4\n",offsets=[0];for(let n=0;n<objects.length;n++){offsets.push(Buffer.byteLength(pdf,"binary"));pdf+=(n+1)+" 0 obj\n"+objects[n]+"\nendobj\n";}const xref=Buffer.byteLength(pdf,"binary");pdf+="xref\n0 "+(objects.length+1)+"\n0000000000 65535 f \n";for(let n=1;n<offsets.length;n++)pdf+=String(offsets[n]).padStart(10,"0")+" 00000 n \n";pdf+="trailer << /Size "+(objects.length+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF";res.setHeader("Content-Type","application/pdf");res.setHeader("Content-Disposition","attachment; filename=HarvestLink-Farmer-Certificate-"+farmer.storeId+".pdf");return res.status(200).send(Buffer.from(pdf,"binary"));
