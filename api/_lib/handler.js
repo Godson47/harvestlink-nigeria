@@ -51,9 +51,12 @@ async function seedMarketData(db){
  ]);
  await db.collection("system_settings").updateOne({_id:"marketplace-seed-v1"},{$setOnInsert:{createdAt:new Date()}},{upsert:true});
 }
+async function verifyTurnstile(req,tokenValue){if(!process.env.CF_TURNSTILE_SECRET_KEY)return true;if(!tokenValue)return false;try{const form=new URLSearchParams({secret:process.env.CF_TURNSTILE_SECRET_KEY,response:String(tokenValue)});const ip=req.headers["cf-connecting-ip"];if(ip)form.set("remoteip",String(ip));const r=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:form.toString()});return (await r.json()).success===true;}catch(e){console.error("Turnstile verification failed",e);return false;}}
+async function writeAdminAudit(db,req,entry){try{const h=req.headers||{},xff=String(h["x-forwarded-for"]||"").split(",")[0].trim();await db.collection("admin_audit_logs").insertOne({at:new Date(),adminEmail:entry.adminEmail||"unknown",adminId:entry.adminId||null,action:entry.action||"admin.request",path:String(entry.path||""),method:String(req.method||"GET"),status:entry.status||"success",ip:String(h["cf-connecting-ip"]||xff||"unknown").slice(0,80),country:String(h["cf-ipcountry"]||"unknown").slice(0,80),city:String(h["cf-ipcity"]||"unknown").slice(0,120),userAgent:String(h["user-agent"]||"").slice(0,400),details:entry.details||{}});}catch(e){console.error("Admin audit log write failed",e);}}
 module.exports=async function handler(req,res,path){
  res.setHeader("Cache-Control","no-store");
  const method=req.method;
+ if(path==="auth/turnstile-config"&&method==="GET")return send(res,200,{siteKey:process.env.CF_TURNSTILE_SITE_KEY||""});
  if(method==="OPTIONS")return res.status(204).end();
  // Authenticate admin independently from MongoDB so database connectivity cannot block sign-in.
  if(path==="admin/login"&&method==="POST"){
@@ -62,8 +65,11 @@ module.exports=async function handler(req,res,path){
   if(process.env.MONGODB_URI){try{const adminDb=(await dbClient()).db(dbName);if(await rateLimited(adminDb,req,"admin-login",email,8,15*60*1000))return send(res,429,{error:"Too many sign-in attempts. Please wait 15 minutes and try again."});matched=await adminDb.collection("admin_accounts").findOne({email,active:{$ne:false}})}catch(e){console.error("Admin account lookup failed",e)}}
   let valid=matched?checkPassword(password,matched.passwordHash):false;
   if(!matched&&process.env.ADMIN_EMAIL&&process.env.ADMIN_PASSWORD){const expected=clean(process.env.ADMIN_EMAIL,254).toLowerCase(),ea=Buffer.from(email),eb=Buffer.from(expected),pa=Buffer.from(password),pb=Buffer.from(String(process.env.ADMIN_PASSWORD));valid=ea.length===eb.length&&crypto.timingSafeEqual(ea,eb)&&pa.length===pb.length&&crypto.timingSafeEqual(pa,pb)}
-  if(!valid)return send(res,401,{error:"Invalid email or password."});
-  setCookie(res,adminCookie,token({email,id:matched?String(matched._id):"primary",role:"admin",adminType:matched?.adminType||"primary"}));return send(res,200,{ok:true,email,adminType:matched?.adminType||"primary"});
+  if(!valid){try{if(process.env.MONGODB_URI){const d=(await dbClient()).db(dbName);await writeAdminAudit(d,req,{adminEmail:email,action:"admin.login",status:"failed",path,details:{reason:"invalid_credentials"}})}}catch(e){}return send(res,401,{error:"Invalid email or password."});}
+  if(!await verifyTurnstile(req,b.turnstileToken))return send(res,403,{error:"Complete the Cloudflare security check and try again."});
+  setCookie(res,adminCookie,token({email,id:matched?String(matched._id):"primary",role:"admin",adminType:matched?.adminType||"primary"}));
+  try{if(process.env.MONGODB_URI){const d=(await dbClient()).db(dbName);await writeAdminAudit(d,req,{adminEmail:email,adminId:matched?String(matched._id):"primary",action:"admin.login",path,details:{adminType:matched?.adminType||"primary"}})}}catch(e){}
+  return send(res,200,{ok:true,email,adminType:matched?.adminType||"primary"});
  }
  if(path==="admin/session"&&method==="GET"){const s=readCookie(req,adminCookie);return s&&(s.role==="admin"||s.role==="subadmin")?send(res,200,{authenticated:true,email:s.email,adminType:s.adminType||"primary"}):send(res,401,{authenticated:false});}
  if(path==="admin/logout"&&method==="POST"){clearCookie(res,adminCookie);return send(res,200,{ok:true});}
@@ -72,6 +78,15 @@ module.exports=async function handler(req,res,path){
  try{
   db=(await dbClient()).db(dbName);
   await ensureSecurityIndexes(db);
+  if(path==="admin/monitoring"&&method==="GET"){
+   const session=readCookie(req,adminCookie);if(!session||!["admin","subadmin"].includes(session.role))return send(res,401,{error:"Administrator sign-in required."});
+   await writeAdminAudit(db,req,{adminEmail:session.email,adminId:session.id,action:"admin.monitoring.view",path});
+   const rows=await db.collection("admin_audit_logs").find({}).sort({at:-1}).limit(500).toArray();
+   return send(res,200,{events:rows.map(x=>({_id:String(x._id),at:x.at,adminEmail:x.adminEmail,action:x.action,path:x.path,method:x.method,status:x.status,ip:x.ip,country:x.country,city:x.city,userAgent:x.userAgent,details:x.details}))});
+  }
+  if(path.startsWith("admin/")&&method!=="OPTIONS"){
+   const session=readCookie(req,adminCookie);if(session&&["admin","subadmin"].includes(session.role)&&path!=="admin/monitoring")await writeAdminAudit(db,req,{adminEmail:session.email,adminId:session.id,action:"admin.api",path,details:{queryKeys:Object.keys(req.query||{}).slice(0,20)}});
+  }
   if(path==="health"&&method==="GET"){await db.command({ping:1});return send(res,200,{status:"ok",mongo:"connected"});}
   if(method==="POST"){
    const b=req.body||{},email=clean(b.email,254).toLowerCase();let config=null,identity=email||"anonymous";if(path==="media/chunk"||path==="media/finalize"){const uploadSession=readCookie(req,userCookie);identity=uploadSession?String(uploadSession.id):identity;}
@@ -289,34 +304,41 @@ module.exports=async function handler(req,res,path){
   }
   if(path==="auth/register"&&method==="POST"){
    const b=req.body||{},email=clean(b.email,254).toLowerCase(),password=String(b.password||"");
+   if(!await verifyTurnstile(req,b.turnstileToken))return send(res,403,{error:"Complete the Cloudflare security check and try again."});
    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return send(res,400,{error:"Enter a valid email address."});
    if(password.length<10)return send(res,400,{error:"Use a password with at least 10 characters."});
    if(!["farmer","buyer"].includes(b.role))return send(res,400,{error:"Choose farmer or buyer account type."});
    const users=db.collection("users");if(await users.findOne({email}))return send(res,409,{error:"An account with this email already exists."});
    const isFarmer=b.role==="farmer";
-   const row={name:clean(b.name,140),email,phone:clean(b.phone,40),role:b.role,accountType:b.role,status:isFarmer?"pending_kyc":"active",kycStatus:isFarmer?"pending":"not_required",isVerified:false,passwordHash:hashPassword(password),createdAt:new Date(),updatedAt:new Date()};
+   const dobRaw=String(b.dateOfBirth||"");const dob=new Date(dobRaw+"T00:00:00.000Z");
+   if(!/^\d{4}-\d{2}-\d{2}$/.test(dobRaw)||Number.isNaN(dob.getTime())||dob.toISOString().slice(0,10)!==dobRaw||dob>new Date(Date.now()-13*365.25*24*60*60*1000))return send(res,400,{error:"Enter a valid date of birth. Account holders must be at least 13 years old."});
+   const row={name:clean(b.name,140),email,phone:clean(b.phone,40),dateOfBirth:dobRaw,role:b.role,accountType:b.role,status:isFarmer?"pending_kyc":"active",kycStatus:isFarmer?"pending":"not_required",isVerified:false,passwordHash:hashPassword(password),createdAt:new Date(),updatedAt:new Date()};
    if(!row.name||!row.phone)return send(res,400,{error:"Full name and phone number are required."});
    if(isFarmer){
-    row.farmName=clean(b.farmName,160);row.address=clean(b.address,220);row.landmark=clean(b.landmark,160);row.city=clean(b.city,100);row.lga=clean(b.lga,100);row.state=clean(b.state,100);row.country=clean(b.country||"Nigeria",100);row.pincode=clean(b.pincode,20);row.location=[row.city,row.lga,row.state,row.country].filter(Boolean).join(", ");row.farmSize=clean(b.farmSize,100);row.crops=clean(b.crops,1000);row.idType=clean(b.idType,60);row.idNumber=clean(b.idNumber,100);row.idDocumentUrl=clean(b.idDocumentUrl,2000);row.idDocumentData=typeof b.idDocumentData==="string"?b.idDocumentData:"";row.profileImageData=typeof b.profileImageData==="string"?b.profileImageData:"";row.kycSubmittedAt=new Date();
-    if(!row.farmName||!row.address||!row.city||!row.lga||!row.state||!row.country||!row.pincode||!row.crops||!row.idType||!row.idNumber||!row.idDocumentData||!row.profileImageData)return send(res,400,{error:"Complete farm details, full address and upload both a face photo and identity image."});if(!/^data:image\/(jpeg|png|webp);base64,/.test(row.profileImageData))return send(res,400,{error:"Upload a JPG, PNG or WebP face photo."});const faceEncoded=row.profileImageData.split(",")[1]||"";if(Math.floor(faceEncoded.length*3/4)>600*1024)return send(res,413,{error:"Face photo must be 600 KB or smaller."});
+    row.farmName=clean(b.farmName,160);row.address=clean(b.address,220);row.landmark=clean(b.landmark,160);row.city=clean(b.city,100);row.lga=clean(b.lga,100);row.state=clean(b.state,100);row.country=clean(b.country||"Nigeria",100);row.pincode=clean(b.pincode,20);row.location=[row.city,row.lga,row.state,row.country].filter(Boolean).join(", ");row.farmSize=clean(b.farmSize,100);row.crops=clean(b.crops,1000);row.idType=clean(b.idType,60);row.idNumber=clean(b.idNumber,100);row.idDocumentUrl=clean(b.idDocumentUrl,2000);row.idDocumentData=typeof b.idDocumentData==="string"?b.idDocumentData:"";row.profileImageData=typeof b.profileImageData==="string"?b.profileImageData:"";row.proofOfLocationData=typeof b.proofOfLocationData==="string"?b.proofOfLocationData:"";row.kycSubmittedAt=new Date();
+    if(!row.farmName||!row.address||!row.city||!row.lga||!row.state||!row.country||!row.pincode||!row.crops||!row.idType||!row.idNumber||!row.idDocumentData||!row.profileImageData||!row.proofOfLocationData)return send(res,400,{error:"Complete farm details, full address and upload a face photo, identity image and proof of location."});if(!/^data:image\/(jpeg|png|webp);base64,/.test(row.profileImageData))return send(res,400,{error:"Upload a JPG, PNG or WebP face photo."});const faceEncoded=row.profileImageData.split(",")[1]||"";if(Math.floor(faceEncoded.length*3/4)>600*1024)return send(res,413,{error:"Face photo must be 600 KB or smaller."});
      if(!/^data:image\/(jpeg|png|webp);base64,/.test(row.idDocumentData))return send(res,400,{error:"Upload a JPG, PNG or WebP identity image."});
+     if(!/^data:(image\/(jpeg|png|webp)|application\/pdf);base64,/.test(row.proofOfLocationData))return send(res,400,{error:"Upload proof of location as JPG, PNG, WebP or PDF."});
+     const proofEncoded=row.proofOfLocationData.split(",")[1]||"";if(Math.floor(proofEncoded.length*3/4)>600*1024)return send(res,413,{error:"Proof of location must be 600 KB or smaller."});
      const encoded=row.idDocumentData.split(",")[1]||"";if(Math.floor(encoded.length*3/4)>600*1024)return send(res,413,{error:"Identity image must be 600 KB or smaller."});
    }
    if(isFarmer){const stateCode=row.state.replace(/[^a-z]/gi,"").slice(0,3).toUpperCase();const words=row.lga.trim().split(/\s+/).filter(Boolean);const lgaCode=(words.length>1?words[0][0]+words[1][0]:row.lga.replace(/[^a-z]/gi,"").slice(0,2)).toUpperCase();const sequenceKey="store:"+stateCode+":"+lgaCode;const seq=await db.collection("store_sequences").findOneAndUpdate({_id:sequenceKey},{$inc:{value:1}},{upsert:true,returnDocument:"after"});row.storeId=stateCode+"-"+lgaCode+"-"+String(seq.value).padStart(3,"0");row.storeIssuedAt=new Date();}
    const r=await users.insertOne(row);setCookie(res,userCookie,token({id:String(r.insertedId),email,role:b.role}));
-   const safe=out({_id:r.insertedId,...row});delete safe.passwordHash;delete safe.idDocumentData;delete safe.profileImageData;delete safe.idDocumentUrl;delete safe.idNumber;return send(res,201,{ok:true,user:safe,message:isFarmer?"Account created. Your KYC is pending admin review.":"Account created successfully."});
+   const safe=out({_id:r.insertedId,...row});delete safe.passwordHash;delete safe.idDocumentData;delete safe.profileImageData;delete safe.proofOfLocationData;delete safe.idDocumentUrl;delete safe.idNumber;return send(res,201,{ok:true,user:safe,message:isFarmer?"Account created. Your KYC is pending admin review.":"Account created successfully."});
   }
   if(path==="auth/login"&&method==="POST"){
-   const b=req.body||{},email=clean(b.email,254).toLowerCase(),user=await db.collection("users").findOne({email});
+   const b=req.body||{},email=clean(b.email,254).toLowerCase();
+   if(!await verifyTurnstile(req,b.turnstileToken))return send(res,403,{error:"Complete the Cloudflare security check and try again."});
+   const user=await db.collection("users").findOne({email});
    if(!user||!checkPassword(String(b.password||""),user.passwordHash))return send(res,401,{error:"Invalid email or password."});
    if(user.status==="suspended"||user.status==="rejected")return send(res,403,{error:"This account is restricted. Contact HarvestLink support."});
    setCookie(res,userCookie,token({id:String(user._id),email,role:user.role}));
-   const safeUser=out(user);delete safeUser.idDocumentData;delete safeUser.profileImageData;delete safeUser.idDocumentUrl;delete safeUser.idNumber;
+   const safeUser=out(user);delete safeUser.idDocumentData;delete safeUser.profileImageData;delete safeUser.proofOfLocationData;delete safeUser.idDocumentUrl;delete safeUser.idNumber;
    return send(res,200,{ok:true,user:safeUser,message:user.role==="farmer"&&user.kycStatus!=="approved"?"Signed in. Your farmer profile is awaiting KYC approval.":"Signed in successfully."});
   }
   if(path==="auth/session"&&method==="GET"){
    const s=readCookie(req,userCookie);if(!s)return send(res,401,{authenticated:false});
-   const user=await db.collection("users").findOne(idFilter(s.id));if(!user)return send(res,401,{authenticated:false});const safe=out(user);delete safe.idDocumentData;delete safe.profileImageData;delete safe.idDocumentUrl;delete safe.idNumber;return send(res,200,{authenticated:true,user:safe});
+   const user=await db.collection("users").findOne(idFilter(s.id));if(!user)return send(res,401,{authenticated:false});const safe=out(user);delete safe.idDocumentData;delete safe.profileImageData;delete safe.proofOfLocationData;delete safe.idDocumentUrl;delete safe.idNumber;return send(res,200,{authenticated:true,user:safe});
   }
   if(path==="auth/logout"&&method==="POST"){clearCookie(res,userCookie);return send(res,200,{ok:true});}
   if(path==="user/dashboard"&&method==="GET"){
@@ -327,7 +349,7 @@ module.exports=async function handler(req,res,path){
     const orders=await db.collection("orders").find({farmerId:String(user._id)}).toArray();
     const subscription=await db.collection("subscriptions").findOne({userId:String(user._id)},{sort:{createdAt:-1}});
     const sold=orders.filter(x=>["completed","delivered","successful"].includes(String(x.status||"").toLowerCase()));
-    const safe=out(user);delete safe.idDocumentData;delete safe.profileImageData;delete safe.idDocumentUrl;delete safe.idNumber;
+    const safe=out(user);delete safe.idDocumentData;delete safe.profileImageData;delete safe.proofOfLocationData;delete safe.idDocumentUrl;delete safe.idNumber;
     return send(res,200,{user:safe,listings:listings.map(out),orders:orders.map(out),subscription:subscription?out(subscription):null,stats:{totalListings:listings.length,activeListings:listings.filter(x=>x.status==="active").length,pendingListings:listings.filter(x=>x.status==="pending_approval").length,totalSoldQuantity:sold.reduce((n,x)=>n+Number(x.quantity||0),0),totalSalesNgn:sold.reduce((n,x)=>n+Number(x.totalNgn||x.amountNgn||0),0)}});
    }
    const requests=await db.collection("buyer_requests").find({buyerId:String(user._id)}).sort({createdAt:-1}).limit(200).toArray();
