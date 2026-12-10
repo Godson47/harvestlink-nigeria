@@ -229,7 +229,7 @@ module.exports=async function handler(req,res,path){
    const lines=[];
    const add=(txt,x,y,size,font="F1")=>lines.push({txt,x,y,size,font});
    // Times-style typography, consistent left alignment and a clear formal hierarchy.
-   add("CERTIFICATE OF FARMER VERIFICATION",70,704,17,"F2");
+   add("CERTIFICATE OF FARMER VERIFICATION",55,675,17,"F2");
    add("This is to certify that",55,657,12);
    add(farmer.farmName||farmer.name||"Verified farmer",55,625,22,"F2");
    add("Farm / cooperative: "+(farmer.farmName||"Not provided"),55,588,12);
@@ -242,14 +242,17 @@ module.exports=async function handler(req,res,path){
    add("Approval date: "+approvalDate,55,373,11);
    add("Certificate issue date: "+issueDate,55,350,11);
    add("HarvestLink Nigeria | Verification and Marketplace Operations",55,78,9);
-   // PDF vector logo in HarvestLink green and harvest gold, placed at the top-right with clear margin.
-   let stream="0.12 0.35 0.13 rg 28 790 539 1.2 re f ";
-   stream+="q 0.12 0.42 0.12 rg 476 746 m 450 750 440 774 458 786 c 475 791 491 779 499 766 c 492 751 486 746 476 746 c f Q ";
-   stream+="q 0.22 0.52 0.12 rg 466 747 m 442 737 436 718 450 704 c 466 711 474 727 466 747 c f Q ";
-   stream+="q 1 0.76 0.03 rg 492 728 12 12 re f 0.98 0.72 0.02 rg 498 740 m 498 747 l S Q ";
-   stream+="q 0.28 0.60 0.12 rg 445 704 m 476 714 504 709 520 700 l 452 696 l f 0.48 0.68 0.16 rg 447 698 m 481 704 505 699 521 691 l 455 691 l f Q ";
-   stream+="BT /F2 17 Tf 397 754 Td (HarvestLink) Tj ET BT /F2 7 Tf 451 738 Td (N I G E R I A) Tj ET ";
-   stream+="0.12 0.35 0.13 RG 0.8 w 410 731 m 439 731 l S 0.12 0.35 0.13 RG 0.8 w 515 731 m 541 731 l S ";
+   // HarvestLink logo lockup in the top-left: green leaf, golden sun, tractor, field rows and wordmark.
+   let stream="0 0 0 RG 1 w 28 790 m 567 790 l S ";
+   stream+="q 0.20 0.43 0.10 rg 44 739 m 27 754 31 777 52 783 c 67 787 83 780 97 772 c 81 773 65 768 58 758 c 76 764 91 771 106 781 c 98 758 78 741 57 738 c f Q ";
+   stream+="q 0.16 0.39 0.10 rg 59 750 m 69 761 85 768 99 774 c 86 771 72 763 59 750 c f Q ";
+   stream+="q 0.98 0.72 0.02 rg 70 754 16 16 re f Q ";
+   stream+="q 0.98 0.72 0.02 RG 1.6 w 78 774 m 78 779 l S 67 771 m 64 775 l S 89 771 m 92 775 l S 62 758 m 57 759 l S 92 758 m 97 759 l S Q ";
+   stream+="q 0.36 0.61 0.12 rg 37 744 m 59 752 88 748 111 739 l 52 737 l f 0.58 0.72 0.20 rg 40 739 m 66 744 91 740 114 733 l 49 732 l f Q ";
+   stream+="q 0.03 0.24 0.10 rg 45 747 15 10 re f 45 757 m 45 766 l 54 766 l 59 757 l f 0.03 0.24 0.10 rg 57 750 19 5 re f 47 747 5 5 re f 65 747 5 5 re f Q ";
+   stream+="0.12 0.35 0.13 rg BT /F2 20 Tf 126 759 Td (HarvestLink) Tj ET ";
+   stream+="0.12 0.35 0.13 rg BT /F2 7 Tf 164 741 Td (N  I  G  E  R  I  A) Tj ET ";
+   stream+="0.12 0.35 0.13 RG 0.8 w 126 735 m 151 735 l S 0.12 0.35 0.13 RG 0.8 w 286 735 m 311 735 l S ";
    // Authentic-looking office seal: double circular border, stars, centered sprout and issuance date; transparent paper underneath.
    stream+="0 0 0 RG 2.3 w 465 209 m 420 209 384 245 384 290 c 384 335 420 371 465 371 c 510 371 546 335 546 290 c 546 245 510 209 465 209 c S ";
    stream+="0 0 0 RG 1.1 w 465 218 m 425 218 393 250 393 290 c 393 330 425 362 465 362 c 505 362 537 330 537 290 c 537 250 505 218 465 218 c S ";
