@@ -228,42 +228,43 @@ module.exports=async function handler(req,res,path){
    const wrap=(value,max=78)=>{const words=String(value||"").split(/\s+/);const rows=[];let row="";for(const word of words){if(row&&((row+" "+word).length>max)){rows.push(row);row=word;}else row=row?row+" "+word:word;}if(row)rows.push(row);return rows;};
    const lines=[];
    const add=(txt,x,y,size,font="F1")=>lines.push({txt,x,y,size,font});
-   // Black-only certificate typography and a compact vector rendering of the official HarvestLink logo.
-   add("HarvestLink",112,765,25,"F2");
-   add("N I G E R I A",116,747,8,"F2");
-   add("CERTIFICATE OF FARMER VERIFICATION",42,704,15,"F2");
-   add("This is to certify that",42,660,12);
-   add(farmer.farmName||farmer.name||"Verified farmer",42,628,21,"F2");
-   add("Farm / cooperative: "+(farmer.farmName||"Not provided"),42,590,12);
-   add("Farmer Store ID: "+farmer.storeId,42,564,12);
-   add("Registered address:",42,534,10,"F2");
-   wrap(address||"Not provided",92).slice(0,3).forEach((line,i)=>add(line,42,517-i*13,9));
-   add("has completed the HarvestLink Nigeria farmer verification review.",42,462,11);
-   add("The farm is approved to offer agricultural products through the HarvestLink marketplace.",42,438,10);
-   add("This certificate confirms platform verification only; it is not a government-issued licence.",42,414,9);
-   add("Approval date: "+approvalDate,42,374,11);
-   add("Certificate issue date: "+issueDate,42,352,11);
-   add("HarvestLink Nigeria | Verification and Marketplace Operations",42,92,9);
-   let stream="0 0 0 rg 28 790 539 1.2 re f ";
-   // Leaf / sunrise / cultivated-field mark with the HarvestLink wordmark, positioned at the top-left.
-   stream+="0 0 0 rg 42 735 m 48 761 70 775 91 764 c 86 744 68 731 42 735 c f ";
-   stream+="0 0 0 rg 54 738 m 66 751 78 758 87 762 c 73 760 62 751 54 738 c f ";
-   stream+="0 0 0 rg 75 731 3 3 re f 0 0 0 rg 58 730 42 1.5 re f ";
-   // Official stamp: transparent background, black ink only, with issue date generated at certificate issuance.
-   stream+="0 0 0 RG 2.1 w 468 220 m 431 220 401 250 401 287 c 401 324 431 354 468 354 c 505 354 535 324 535 287 c 535 250 505 220 468 220 c S ";
-   stream+="0 0 0 RG 1 w 468 229 m 436 229 410 255 410 287 c 410 319 436 345 468 345 c 500 345 526 319 526 287 c 526 255 500 229 468 229 c S ";
-   stream+="BT /F2 10 Tf 430 321 Td (HARVESTLINK) Tj ET ";
-   stream+="BT /F2 7 Tf 429 244 Td (OFFICIAL STAMP) Tj ET ";
-   stream+="BT /F2 8 Tf 421 276 Td (ISSUED: "+escPdf(issueDate)+") Tj ET ";
-   stream+="BT /F2 12 Tf 423 297 Td (*) Tj ET BT /F2 12 Tf 505 297 Td (*) Tj ET ";
-   // Central sprout mark.
-   stream+="0 0 0 rg 465 285 m 445 289 439 303 442 314 c 456 313 465 304 465 285 c f ";
-   stream+="0 0 0 rg 471 285 m 472 305 486 316 500 315 c 500 300 489 289 471 285 c f ";
-   stream+="0 0 0 RG 2 w 468 282 m 468 304 l S ";
-   stream+="0 0 0 RG 1.1 w 42 135 m 552 135 l S ";
-   stream+="BT /F2 8 Tf 42 116 Td (HARVESTLINK NIGERIA) Tj ET ";
+   // Times-style typography, consistent left alignment and a clear formal hierarchy.
+   add("CERTIFICATE OF FARMER VERIFICATION",70,704,17,"F2");
+   add("This is to certify that",55,657,12);
+   add(farmer.farmName||farmer.name||"Verified farmer",55,625,22,"F2");
+   add("Farm / cooperative: "+(farmer.farmName||"Not provided"),55,588,12);
+   add("Farmer Store ID: "+farmer.storeId,55,563,12);
+   add("Registered address:",55,534,11,"F2");
+   wrap(address||"Not provided",92).slice(0,3).forEach((line,i)=>add(line,55,516-i*14,10));
+   add("has completed the HarvestLink Nigeria farmer verification review.",55,462,11);
+   add("The farm is approved to offer agricultural products through the HarvestLink marketplace.",55,438,10);
+   add("This certificate confirms platform verification only; it is not a government-issued licence.",55,414,9);
+   add("Approval date: "+approvalDate,55,373,11);
+   add("Certificate issue date: "+issueDate,55,350,11);
+   add("HarvestLink Nigeria | Verification and Marketplace Operations",55,78,9);
+   // PDF vector logo in HarvestLink green and harvest gold, placed at the top-right with clear margin.
+   let stream="0.12 0.35 0.13 rg 28 790 539 1.2 re f ";
+   stream+="q 0.12 0.42 0.12 rg 476 746 m 450 750 440 774 458 786 c 475 791 491 779 499 766 c 492 751 486 746 476 746 c f Q ";
+   stream+="q 0.22 0.52 0.12 rg 466 747 m 442 737 436 718 450 704 c 466 711 474 727 466 747 c f Q ";
+   stream+="q 1 0.76 0.03 rg 492 728 12 12 re f 0.98 0.72 0.02 rg 498 740 m 498 747 l S Q ";
+   stream+="q 0.28 0.60 0.12 rg 445 704 m 476 714 504 709 520 700 l 452 696 l f 0.48 0.68 0.16 rg 447 698 m 481 704 505 699 521 691 l 455 691 l f Q ";
+   stream+="BT /F2 17 Tf 397 754 Td (HarvestLink) Tj ET BT /F2 7 Tf 451 738 Td (N I G E R I A) Tj ET ";
+   stream+="0.12 0.35 0.13 RG 0.8 w 410 731 m 439 731 l S 0.12 0.35 0.13 RG 0.8 w 515 731 m 541 731 l S ";
+   // Authentic-looking office seal: double circular border, stars, centered sprout and issuance date; transparent paper underneath.
+   stream+="0 0 0 RG 2.3 w 465 209 m 420 209 384 245 384 290 c 384 335 420 371 465 371 c 510 371 546 335 546 290 c 546 245 510 209 465 209 c S ";
+   stream+="0 0 0 RG 1.1 w 465 218 m 425 218 393 250 393 290 c 393 330 425 362 465 362 c 505 362 537 330 537 290 c 537 250 505 218 465 218 c S ";
+   stream+="BT /F2 9 Tf 424 337 Td (HARVESTLINK) Tj ET ";
+   stream+="BT /F2 7 Tf 423 237 Td (OFFICIAL STAMP) Tj ET ";
+   stream+="BT /F2 8 Tf 414 268 Td (ISSUED "+escPdf(issueDate)+") Tj ET ";
+   stream+="BT /F2 13 Tf 405 291 Td (*) Tj ET BT /F2 13 Tf 516 291 Td (*) Tj ET ";
+   stream+="0 0 0 rg 461 280 m 443 285 439 300 445 311 c 458 309 463 297 461 280 c f ";
+   stream+="0 0 0 rg 469 280 m 470 298 484 311 497 310 c 497 296 486 284 469 280 c f ";
+   stream+="0 0 0 RG 1.8 w 465 275 m 465 303 l S ";
+   // Slightly irregular micro-marks create an ink-impression character without reducing legibility.
+   stream+="0 0 0 RG 0.6 w 408 319 m 412 321 l S 0 0 0 RG 0.6 w 519 318 m 522 316 l S 0 0 0 RG 0.6 w 415 251 m 418 249 l S 0 0 0 RG 0.6 w 512 250 m 515 252 l S ";
+   stream+="0 0 0 RG 1 w 42 135 m 552 135 l S ";
    for(const line of lines)stream+="BT /"+line.font+" "+line.size+" Tf "+line.x+" "+line.y+" Td ("+escPdf(line.txt)+") Tj ET ";
-   const objects=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>","<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> >> /Contents 5 0 R >>","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>","<< /Length "+Buffer.byteLength(stream,"binary")+" >>\nstream\n"+stream+"\nendstream","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"];let pdf="%PDF-1.4\n",offsets=[0];for(let n=0;n<objects.length;n++){offsets.push(Buffer.byteLength(pdf,"binary"));pdf+=(n+1)+" 0 obj\n"+objects[n]+"\nendobj\n";}const xref=Buffer.byteLength(pdf,"binary");pdf+="xref\n0 "+(objects.length+1)+"\n0000000000 65535 f \n";for(let n=1;n<offsets.length;n++)pdf+=String(offsets[n]).padStart(10,"0")+" 00000 n \n";pdf+="trailer << /Size "+(objects.length+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF";res.setHeader("Content-Type","application/pdf");res.setHeader("Content-Disposition","attachment; filename=HarvestLink-Farmer-Certificate-"+farmer.storeId+".pdf");return res.status(200).send(Buffer.from(pdf,"binary"));
+   const objects=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>","<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> >> /Contents 5 0 R >>","<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>","<< /Length "+Buffer.byteLength(stream,"binary")+" >>\nstream\n"+stream+"\nendstream","<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >>"];let pdf="%PDF-1.4\n",offsets=[0];for(let n=0;n<objects.length;n++){offsets.push(Buffer.byteLength(pdf,"binary"));pdf+=(n+1)+" 0 obj\n"+objects[n]+"\nendobj\n";}const xref=Buffer.byteLength(pdf,"binary");pdf+="xref\n0 "+(objects.length+1)+"\n0000000000 65535 f \n";for(let n=1;n<offsets.length;n++)pdf+=String(offsets[n]).padStart(10,"0")+" 00000 n \n";pdf+="trailer << /Size "+(objects.length+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF";res.setHeader("Content-Type","application/pdf");res.setHeader("Content-Disposition","attachment; filename=HarvestLink-Farmer-Certificate-"+farmer.storeId+".pdf");return res.status(200).send(Buffer.from(pdf,"binary"));
   }
   if(path==="requests"&&method==="POST"){
    const b=req.body||{};for(const k of ["crop","quantity","location"])if(!clean(b[k]))return send(res,400,{error:"Crop, quantity and delivery location are required."});
