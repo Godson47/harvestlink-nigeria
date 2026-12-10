@@ -257,10 +257,25 @@ module.exports=async function handler(req,res,path){
    // Blue-only stamp ink; no filled background so the paper remains visible through the seal.
    stream+="q 0.04 0.20 0.62 RG 2.2 w 475 244 m 443 244 418 269 418 301 c 418 333 443 358 475 358 c 507 358 532 333 532 301 c 532 269 507 244 475 244 c S Q ";
    stream+="q 0.04 0.20 0.62 RG 1.35 w 475 256 m 450 256 430 276 430 301 c 430 326 450 346 475 346 c 500 346 520 326 520 301 c 520 276 500 256 475 256 c S Q ";
-   stream+="q 0.04 0.20 0.62 rg BT /F2 8 Tf 440 329 Td (HARVESTLINK) Tj ET Q ";
-   stream+="q 0.04 0.20 0.62 rg BT /F2 7 Tf 439 269 Td (OFFICIAL STAMP) Tj ET Q ";
-   stream+="q 0.04 0.20 0.62 rg BT /F2 7 Tf 437 297 Td (ISSUED "+escPdf(issueDate)+") Tj ET Q ";
-   stream+="q 0.04 0.20 0.62 rg BT /F2 10 Tf 434 311 Td (*) Tj ET BT /F2 10 Tf 509 311 Td (*) Tj ET Q ";
+   // Place the seal wording on circular baselines in the annular space between the two rings.
+   // Each character is rotated to follow the tangent of the circle, like a traditional office seal.
+   const arcText=(label,radius,startDeg,endDeg,fontSize,reverse=false)=>{
+    const chars=[...label];const weights=chars.map(ch=>ch===" "?0.52:0.72);const total=weights.reduce((a,b)=>a+b,0);let cursor=0;let out="";
+    for(let i=0;i<chars.length;i++){
+     const fraction=(cursor+weights[i]/2)/total;cursor+=weights[i];
+     const deg=startDeg+(endDeg-startDeg)*fraction;const theta=deg*Math.PI/180;
+     const x=475+radius*Math.cos(theta),y=301+radius*Math.sin(theta);
+     const rot=(reverse?deg-270:deg-90)*Math.PI/180;
+     const a=Math.cos(rot).toFixed(5),b=Math.sin(rot).toFixed(5),c=(-Math.sin(rot)).toFixed(5),d=Math.cos(rot).toFixed(5);
+     out+="BT /F2 "+fontSize+" Tf "+a+" "+b+" "+c+" "+d+" "+x.toFixed(2)+" "+y.toFixed(2)+" Tm ("+escPdf(chars[i])+") Tj ET ";
+    }
+    return out;
+   };
+   stream+="q 0.04 0.20 0.62 rg "+arcText("HARVESTLINK",51.5,150,30,7.2,false)+" Q ";
+   stream+="q 0.04 0.20 0.62 rg "+arcText("OFFICIAL STAMP",51.5,210,330,6.4,true)+" Q ";
+   // Issue date stays horizontal and centered in the open inner circle.
+   stream+="q 0.04 0.20 0.62 rg BT /F2 6.5 Tf 439 297 Td (ISSUED "+escPdf(issueDate)+") Tj ET Q ";
+   stream+="q 0.04 0.20 0.62 rg BT /F2 10 Tf 421 297 Td (*) Tj ET BT /F2 10 Tf 524 297 Td (*) Tj ET Q ";
    // Subtle broken ink-edge marks mimic a real rubber stamp impression without obscuring text.
    stream+="q 0.04 0.20 0.62 RG 0.45 w 425 322 m 428 324 l S 0.04 0.20 0.62 RG 0.5 w 522 319 m 525 317 l S 0.04 0.20 0.62 RG 0.45 w 431 275 m 434 273 l S 0.04 0.20 0.62 RG 0.5 w 516 276 m 519 278 l S Q ";
    stream+="0 0 0 RG 1 w 42 135 m 552 135 l S ";
