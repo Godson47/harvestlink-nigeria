@@ -82,7 +82,7 @@ module.exports=async function handler(req,res,path){
   if(path==="admin/monitoring"&&method==="GET"){
    const session=readCookie(req,adminCookie);if(!session||!["admin","subadmin"].includes(session.role))return send(res,401,{error:"Administrator sign-in required."});
    await writeAdminAudit(db,req,{adminEmail:session.email,adminId:session.id,action:"admin.monitoring.view",path});
-   const rows=await db.collection("admin_audit_logs").find({}).sort({at:-1}).limit(500).toArray();
+   const rows=await db.collection("admin_audit_logs").find({at:{$exists:true}}).sort({at:-1}).limit(500).toArray();
    return send(res,200,{events:rows.map(x=>({_id:String(x._id),at:x.at,adminEmail:x.adminEmail,action:x.action,path:x.path,method:x.method,status:x.status,ip:x.ip,country:x.country,city:x.city,userAgent:x.userAgent,details:x.details}))});
   }
   if(path.startsWith("admin/")&&method!=="OPTIONS"){
