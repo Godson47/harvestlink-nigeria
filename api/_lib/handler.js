@@ -143,9 +143,9 @@ module.exports=async function handler(req,res,path){
    const session=readCookie(req,userCookie);if(!session)return send(res,401,{error:"Sign in before uploading media."});
    if(session.role!=="farmer")return send(res,403,{error:"Only farmer accounts can upload listing media."});
    const b=req.body||{},uploadId=clean(b.uploadId,80),index=Number(b.index),totalChunks=Number(b.totalChunks),size=Number(b.size),kind=clean(b.kind,20),mimeType=clean(b.mimeType,100),data=String(b.data||"");
-   if(!/^[a-zA-Z0-9-]{12,80}$/.test(uploadId)||!Number.isInteger(index)||index<0||!Number.isInteger(totalChunks)||totalChunks<1||totalChunks>8||index>=totalChunks)return send(res,400,{error:"Invalid media upload chunk."});
+   if(!/^[a-zA-Z0-9-]{12,80}$/.test(uploadId)||!Number.isInteger(index)||index<0||!Number.isInteger(totalChunks)||totalChunks<1||totalChunks>12||index>=totalChunks)return send(res,400,{error:"Invalid media upload chunk."});
    if(!["image","video"].includes(kind)||!(kind==="image"?/^image\/(jpeg|png|webp)$/i.test(mimeType):/^video\/(mp4|webm|quicktime)$/i.test(mimeType)))return send(res,400,{error:"Unsupported media format."});
-   if(size<1||size>(kind==="video"?5*1024*1024:300*1024))return send(res,413,{error:kind==="video"?"Video must be 5 MB or smaller.":"Each image must be 300 KB or smaller."});
+   if(size<1||size>(kind==="video"?10*1024*1024:1024*1024))return send(res,413,{error:kind==="video"?"Video must be 10 MB or smaller.":"Each image must be 1 MB or smaller."});
    if(!/^[A-Za-z0-9+/=]+$/.test(data)||data.length>2200000)return send(res,400,{error:"Invalid or oversized upload chunk."});
    const userId=String(session.id),activeChunks=await db.collection("media_upload_chunks").find({userId,expiresAt:{$gt:new Date()}},{projection:{uploadId:1,size:1}}).toArray();
    const activeUploads=new Set(activeChunks.map(x=>x.uploadId));if(!activeUploads.has(uploadId)&&activeUploads.size>=10)return send(res,429,{error:"You have too many unfinished uploads. Finish or retry an existing upload first."});
@@ -160,7 +160,7 @@ module.exports=async function handler(req,res,path){
    if(!chunks.length||chunks.length!==Number(b.totalChunks)||chunks.some((c,i)=>c.index!==i||c.totalChunks!==chunks.length))return send(res,400,{error:"Upload is incomplete. Please try again."});
    const first=chunks[0],totalBytes=first.size;if(first.kind==="video"&&(!Number.isFinite(Number(b.duration))||Number(b.duration)<=0||Number(b.duration)>60))return send(res,400,{error:"Product video must be 1 minute or shorter."});
    if(chunks.some(c=>c.size!==totalBytes||c.kind!==first.kind||c.mimeType!==first.mimeType))return send(res,400,{error:"Upload chunks do not match."});
-   if(totalBytes<1||totalBytes>(first.kind==="video"?5*1024*1024:300*1024))return send(res,413,{error:"Media file exceeds the allowed size."});
+   if(totalBytes<1||totalBytes>(first.kind==="video"?10*1024*1024:1024*1024))return send(res,413,{error:"Media file exceeds the allowed size."});
    const binary=Buffer.concat(chunks.map(c=>Buffer.from(c.data,"base64")));
    if(binary.length!==totalBytes)return send(res,400,{error:"Uploaded file size verification failed."});
    const asset={ownerId:String(session.id),kind:first.kind,mimeType:first.mimeType,filename:first.filename,size:binary.length,data:binary.toString("base64"),createdAt:new Date()};
